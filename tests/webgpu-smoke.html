@@ -1,0 +1,10 @@
+<!doctype html><script type="importmap">{"imports":{"three":"../vendor/three/three.webgpu.js","three/webgpu":"../vendor/three/three.webgpu.js","three/tsl":"../vendor/three/three.tsl.js"}}</script>
+<script type="module">
+import * as THREE from 'three/webgpu';
+const r = new THREE.WebGPURenderer(); await r.init(); r.setSize(320,240); document.body.append(r.domElement);
+const s = new THREE.Scene(); s.background = new THREE.Color(0x336699);
+const m = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicNodeMaterial({color:0xff4fa3})); s.add(m);
+const c = new THREE.PerspectiveCamera(60, 4/3, .1, 10); c.position.z = 3;
+r.setAnimationLoop(()=>{ m.rotation.y += .02; r.render(s,c); });
+console.log('smoke ok', r.backend.isWebGPUBackend);
+</script>
