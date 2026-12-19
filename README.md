@@ -1,7 +1,8 @@
 # $100,000 · Crispy J — WebGPU rebuild
 
 The next version of the "$100,000" musical experience, rebuilt on WebGPU and
-served on its own domain (rubyspot.xyz, see `CNAME`). The Devpost entry stays
+meant for its own domain (rubyspot.xyz; add a `CNAME` file only once the
+domain's DNS points at GitHub Pages, or github.io redirects to a dead domain). The Devpost entry stays
 as submitted at https://rubyspot.github.io/-100-000/ (repo `Rubyspot/-100-000`).
 
 ## Stack
@@ -29,6 +30,33 @@ headset, when WebXR has it too (`XRGPUBinding`); otherwise WebGL2.
   simulated by a compute shader, fluttering down and piling on the floor.
   Trigger / `R` toggles. `?bills=N`, `?pile=1` (they stay), `?rain=0`.
 - HUD: backend, fps, splats, bills.
+
+## Test options (splat count and frame rate)
+
+Every option is a URL parameter and a menu on the start card, which also
+shows a link to copy. `src/options.js` has the tables.
+
+| key | values | default |
+| --- | --- | --- |
+| `splats` | `s` 0.3M, `m` 0.55M (submitted build), `l` 1M, `xl` 1.5M, `xxl` 2.3M, `max` 5M | `m` |
+| `hz` | 72, 80, 90, 120 (target refresh rate in the headset) | 72 |
+| `fb` | 0.5 to 1.2 (render resolution) | 0.8 |
+| `ffr` | 0, 0.5, 1 (fixed foveation) | 1 |
+| `gpu` | auto, webgpu, webgl | auto |
+| `bills` | 0, auto, 3000, 12000, 30000 | auto |
+| `stddev` | 2, 2.4, 2.83 (splat size cut-off) | 2.4 |
+| `multiview` | 0, 1 (WebGL2 only) | 0 |
+
+`?room=` (200, 400, 800, 1200, 2000, full) and `?jane=` (100, 150, 200, 300,
+full) override a preset's parts. In the headset a board left of Jane shows fps,
+late frames, frame and CPU time, splat counts and settings. A/X: next splat
+preset (loaded in place), B/Y: next refresh rate, thumbstick press: next
+foveation level, trigger: money rain, grip: Jane's next pose.
+
+Room files are cut from Ilia's "Room splat.sog" (4,383,834 splats) with
+splat-transform 3.13 on the CPU (`-g cpu`): 2M uniform (`-d`), 800k and 1.2M
+adaptive (`--decimate-adaptive`) from the 2M, 200k and 400k the submitted
+build's. All without SH (`-H 0`), like the submitted build's files.
 
 ## Roadmap
 
