@@ -30,7 +30,7 @@ const WAVES = [ // direction (deg), wavelength (m), amplitude (m), steepness
 // Tileable detail: random waves with whole-number wave vectors over a
 // 256² tile. RG hold the surface slope, B a pattern of thin bright veins
 // (foam).
-function makeDetailTexture() {
+export function makeDetailTexture() {
   const N = 256;
   const waves = [];
   let seed = 7;
