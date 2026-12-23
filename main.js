@@ -772,8 +772,8 @@ if (params.get('preload') !== '0') {
   Promise.allSettled([unlocked, splatJane?.ready]).then(() => video.preload());
 }
 // Back 10 s, pause / play and close, within reach for as long as the video
-// plays: low at the right, 45 degrees round from the middle of the picture
-// (Ilia, Nov 18). ?controls=0.4,0.32,45: how far below and out from the eyes
+// plays: low and centred under the middle of the picture (Ilia, Nov 20; was
+// 45 degrees to the right since Nov 18). ?controls=0.4,0.32,0: how far below and out from the eyes
 // the plate's middle is (metres), and how far round to the right (degrees).
 const CONTROLS_AT = (params.get('controls') || '').split(',').map(parseFloat);
 const videoControls = new VideoControls({
@@ -813,9 +813,9 @@ function startVideo() {
   setTimeout(() => {
     worldRoot.visible = spark.visible = false;
     playBall.visible = false;
-    // Low at the right of the picture, which faces the way the room does,
+    // Low under the middle of the picture, which faces the way the room does,
     // measured from between the eyes (the XR camera stands a few centimetres
-    // behind them, which turned 45 degrees into 51).
+    // behind them, which threw off any angle to the side).
     videoControls.show(renderer.xr.isPresenting ? eyesInWorld() : camera, renderer.xr.isPresenting,
       new THREE.Vector3(0, 0, -1).applyQuaternion(pose.quaternion));
     window.dispatchEvent(new Event('scene:video-start'));

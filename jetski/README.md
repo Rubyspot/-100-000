@@ -100,7 +100,7 @@ physics.
 - **Golden bills** hang in the air past each of the four ramps: $10,000 and a boost. Long jumps boost too.
 - **$100,000** is meant to come with ease, as in the song: a first lap that takes a bit over half of the
   bills gets there, and a clean lap triples it. Jane cheers at $100,000 and again at $200,000.
-- **Jane** (her jetski scan from Nov 18, on a black jetski: feet in the footwells, knees bent, hands on the
+- **Jane** (her jetski scan from Nov 18, on a pink jetski with white trim (Ilia, Nov 20): feet in the footwells, knees bent, hands on the
   grips) rides the line with a rubber band: she waits when she is ahead and pushes when she is behind. Her
   lines show in a speech bubble. The scan is Ilia's Jetski.sog cut to 75k splats without spherical
   harmonics (`assets/jane/jetski-75k.sog`), sized in the units the room uses for her (1.75 m tall).
