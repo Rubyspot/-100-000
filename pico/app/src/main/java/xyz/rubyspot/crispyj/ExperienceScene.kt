@@ -11,6 +11,10 @@ import com.pico.spatial.ui.foundation.dsl.registerSystem
 import com.pico.spatial.ui.foundation.dsl.unregisterSystem
 import com.pico.spatial.ui.foundation.gesture.TargetEntity
 import com.pico.spatial.ui.foundation.gesture.detectSpatialTapGesture
+import xyz.rubyspot.crispyj.surf.SurfGame
+import xyz.rubyspot.crispyj.surf.SurfHudPanel
+
+private const val SURF_HUD = "surfHud"
 
 /** The whole experience lives in one SpatialView of the Stage. */
 @Composable
@@ -27,8 +31,17 @@ fun ExperienceScene() {
                     Show.onTap(it.targetEntity)
                 }
             },
-        initial = { content, _ ->
-            runCatching { content.addEntity(Show.build()) }.onFailure { Log.e(TAG, "build", it) }
+        initial = { content, attachments ->
+            runCatching {
+                content.addEntity(Show.build())
+                // The surf game's HUD panel lives in the Stage, shown only while surfing.
+                attachments.entity(SURF_HUD)?.let { hud ->
+                    SurfGame.hud = hud
+                    SurfGame.root.addChild(hud)
+                }
+            }
+                .onFailure { Log.e(TAG, "build", it) }
         },
+        attachments = { AttachmentPanel(id = SURF_HUD) { SurfHudPanel() } },
     )
 }

@@ -18,6 +18,7 @@ import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.sin
 import kotlin.math.sqrt
+import xyz.rubyspot.crispyj.surf.SurfGame
 
 /**
  * The opening, as on rubyspot.xyz:
@@ -53,7 +54,7 @@ object Show {
     private val JANE_SPOT = floatArrayOf(-0.68f, -1.93f)
 
     // ----- state -----
-    private enum class Phase { LOADING, BILL, GULL_OUT, GULL_BACK, ENTER, FLY, POSES, READY, VIDEO, AFTER }
+    private enum class Phase { LOADING, BILL, GULL_OUT, GULL_BACK, ENTER, FLY, POSES, READY, VIDEO, AFTER, SURF }
 
     private var phase = Phase.LOADING
     private var t = 0f // seconds in the current phase
@@ -68,6 +69,7 @@ object Show {
     private lateinit var bill: Entity
     private lateinit var gull: Entity
     private lateinit var playButton: Entity
+    private lateinit var surfButton: Entity
     private val poses = ArrayList<Entity>()
     private var pose = 0
     private var song: AudioPlayerController? = null
@@ -183,11 +185,26 @@ object Show {
         )
         playButton.enabled = false
 
+        // After the video: a little surfboard to tap for the surf game.
+        surfButton = Entity().named("surfToy").tappable(0.14f)
+        surfButton.addChild(
+            model("surfToyDeck", MeshResource.createBox(com.pico.spatial.core.ecs.resource.BoxOption(Vector3(0.07f, 0.012f, 0.26f)).setCornerRadius(0.006f)), unlit(rgb(0xff4fa3)))
+                .turn(pitch = 70f, roll = 20f)
+        )
+        surfButton.addChild(
+            model("surfToyStripe", MeshResource.createBox(Vector3(0.072f, 0.014f, 0.012f), 0f), unlit(rgb(0xffd23f)))
+                .turn(pitch = 70f, roll = 20f)
+        )
+        surfButton.enabled = false
+        SurfGame.onExit = { endSurf() }
+
         root.addChild(world)
         root.addChild(portal)
         root.addChild(bill)
         root.addChild(playButton)
+        root.addChild(surfButton)
         root.addChild(video.build())
+        root.addChild(SurfGame.build())
 
         // Music in the room until the video.
         song =
@@ -212,6 +229,11 @@ object Show {
                 startVideo()
                 return
             }
+            if (e === surfButton && surfButton.enabled) {
+                startSurf()
+                return
+            }
+            if (SurfGame.onTap(e)) return
             if (video.handleTap(e)) return
             e = e.getParent()
         }
@@ -313,7 +335,10 @@ object Show {
             }
             Phase.AFTER -> {
                 playButton.pos = Vector3(0.28f, EYE - 0.2f + 0.012f * sin(clock * 2f), -0.62f)
+                surfButton.pos = Vector3(0.5f, EYE - 0.25f + 0.012f * sin(clock * 2f + 1f), -0.55f)
+                surfButton.turn(yaw = 20f * sin(clock * 0.8f))
             }
+            Phase.SURF -> SurfGame.update(dt)
         }
     }
 
@@ -353,6 +378,25 @@ object Show {
         world.enabled = true
         song?.resume()
         playButton.enabled = true
+        surfButton.enabled = true
+        go(Phase.AFTER)
+    }
+
+    private fun startSurf() {
+        Log.i(TAG, "surf")
+        playButton.enabled = false
+        surfButton.enabled = false
+        world.enabled = false
+        song?.pause()
+        SurfGame.start()
+        go(Phase.SURF)
+    }
+
+    private fun endSurf() {
+        world.enabled = true
+        song?.resume()
+        playButton.enabled = true
+        surfButton.enabled = true
         go(Phase.AFTER)
     }
 }

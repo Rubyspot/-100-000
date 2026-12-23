@@ -20,6 +20,8 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            // PICO's 3D icon layers fail aapt's PNG crunch; keep them as they are.
+            isCrunchPngs = false
             // Signed with the debug key so the contest APK installs anywhere.
             signingConfig = signingConfigs.getByName("debug")
         }
