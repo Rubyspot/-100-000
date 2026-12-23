@@ -86,7 +86,7 @@ x,z), `?height=1.75` (Jane's height), `?sparks=0.35`
 (share of her splats that fly as sparks when she transforms, 1 = all), `?poses=sing,surf,heart` (her
 poses before the video, in order), `?after=<pose>` (a pose after it; none by default), `?hold=3` (seconds on each pose),
 `?morph=2` (seconds each change takes), `?outside=<url>` (another 360 image all round; `off` keeps
-a plain sky), `?outsideturn=90` (turns it, degrees), `?controls=0.4,0.32,45` (the video controls this far
+a plain sky), `?outsideturn=90` (turns it, degrees), `?controls=0.4,0.32,0` (the video controls this far
 below the eyes and out from them, metres, and this far round to the right, degrees), `?fly=2.4` and `?speed=0.3` (the flight through the portal:
 metres and m/s), `?quit=95` (the quit button's angle to the right; `off` hides it), `?music=0.55`
 (song volume, 0 mutes), `?between=0.5` ("On My Own" after the video and the race, as a part of that
@@ -116,10 +116,10 @@ rate and `?hz=0` leaves it alone.
 While it plays, three palm-sized buttons (8.4 cm) sit low at the player's right,
 within reach (`video-controls.js`): back 10 s, pause / play and close, with the
 playing time and the source's tag (8K+, 8K or 4K) above them. They stay on the
-whole time (Ilia, Nov 17), placed when the video starts 45° round to the right of
-the middle of the picture, 0.4 m under the eyes and 0.32 m out, turned to face
-the player (Ilia, Nov 18: "lower and on the right side 45 degrees";
-`?controls=0.4,0.32,45`).
+whole time (Ilia, Nov 17), placed when the video starts centred under the
+middle of the picture, 0.4 m under the eyes and 0.32 m out, turned to face
+the player (Ilia, Nov 20: centred; `?controls=0.4,0.32,0`, a third number turns
+them that many degrees to the right, as the 45° of Nov 18).
 Press one with a fingertip, or point a controller (or a pinching hand) at it and
 pull the trigger (pinch); on a flat screen, click. Close goes back to the room
 and Jane.

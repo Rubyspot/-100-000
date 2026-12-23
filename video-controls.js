@@ -1,9 +1,8 @@
 // Palm-sized controls for the 180° video: back 10 s, pause / play, close.
 // Three round buttons, 8.4 cm across, stand on a dark glass plate at the
-// viewer's right, 45 degrees round from the middle of the picture, 0.4 m
-// under the eyes and 0.32 m out, turned to face them: low and to the side,
-// off the middle of the picture, where the right hand rests (Ilia, Nov 18:
-// "Move UI for video lower and on the right side 45 degrees"). They stay
+// middle, under the middle of the picture, 0.4 m under the eyes and 0.32 m
+// out, turned to face them (Ilia, Nov 20: centred; from Nov 18 they were
+// 45 degrees round to the right). They stay
 // there for the whole video (Ilia, Nov 17). Press one
 // with a fingertip (hand tracking), or point a controller or a pinching hand
 // at it and pull the trigger / pinch. The plate also shows how far the video
@@ -111,8 +110,8 @@ export class VideoControls {
   // onBack / onToggle / onClose are called when a button is pressed.
   // below / ahead / angle: where the plate's middle sits in the headset,
   // metres under the eyes, metres out from them (level), and degrees round to
-  // the right of the middle of the picture.
-  constructor({ scene, listener, onBack, onToggle, onClose, below = 0.4, ahead = 0.32, angle = 45 }) {
+  // the right of the middle of the picture (0: centred under it, Ilia Nov 20).
+  constructor({ scene, listener, onBack, onToggle, onClose, below = 0.4, ahead = 0.32, angle = 0 }) {
     this.actions = [onBack, onToggle, onClose];
     this.spot = { below, ahead, angle };
     // root: on while a video plays. body: the plate and buttons.
