@@ -94,7 +94,25 @@ volume; 0 leaves it out), `?jane=off` (no Jane), `?autostart` (flat preview), `?
 race out; the floating jetski then opens `/jetski/`), `?aa=1` (multisampling for the whole session: off
 by default because it costs frame rate with splats, but the race's edges are smoother with it),
 `?steer=1.3` and `?throttle=any` (the race's steering gain and which hand is the throttle, see
-[jetski/README.md](jetski/README.md)).
+[jetski/README.md](jetski/README.md)), `?test` (the start card shows a test report after each headset session, with a
+Copy button: fps, late frames and worst frame for each part, the timeline, room features granted, video copy,
+errors; `quest-log.js`), `?rain=120.1,132.1` (when the money rains, in seconds of the video; 0 turns it off),
+`?ambience=0` (no surf, shimmer, whoosh, sparkle, paper or cash sounds), `?sense=0` (don't ask the headset for
+the room's planes and mesh), `?occlusion=0` (no depth sensing).
+
+Dec 23 2026, after the contest ("wow" plan, items 0 to 3):
+- The real room (`room-sense.js`): the open portal throws warm, shimmering light onto the real floor, walls and
+  furniture (from the Quest's room setup; a pool on the floor without it), the gull and the bill cast soft
+  shadows on the floor or on a table under them, and real hands in front of the gull, the bill or the portal hide
+  them (depth sensing, only before the portal is crossed). The Quest asks once for spatial data.
+- Money rain (`money-rain.js`): Ilia's 1:49 to 2:01 of the song, which is 2:00.1 to 2:12.1 of the video (its sound
+  runs 11.07 s behind the song file). About 480 bills fall around the viewer like leaves; a fingertip or a
+  controller that touches one catches it (cash ring, a buzz in that controller, a counter), and what is left
+  settles on the floor and stays until the race or a restart.
+- Sound (`ambience.js`, all synthesized at the context's rate): surf through the portal and quietly all round in
+  Jane's room, "Seagulls Love Too" muffled in the real room and opening up as the player flies through, a bell
+  shimmer as the portal opens, a whoosh through it, a sparkle with each of Jane's changes, paper flutter on the
+  bill.
 
 Run locally: `python3 -m http.server` in this folder, open http://localhost:8000.
 
