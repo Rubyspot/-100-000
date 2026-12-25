@@ -73,8 +73,6 @@ export function createHud(camera) {
       round(g, x - 6, y - 6, w + 12, h + 12, 28); g.fillStyle = PLUM; g.fill();
       round(g, x, y, Math.max(h, w * Math.min(1, meter)), h, 22);
       g.fillStyle = meter >= 1 ? MINT : meter > 0.75 ? YELLOW : PINK; g.fill();
-      // The mark you need to reach.
-      g.fillStyle = CREAM; g.fillRect(x + w * 0.8 - 3, y - 10, 6, h + 20);
       g.font = `700 30px ${FONT}`; g.textAlign = 'center'; g.fillStyle = CREAM; g.fillText(meterLabel, 512, y + h + 32);
     }
     call.tex.needsUpdate = true;
@@ -102,6 +100,7 @@ export function createHud(camera) {
     root,
     COLORS: { PLUM, PINK, YELLOW, CREAM, MINT, SKY },
     message(title, sub = '', { color = YELLOW, hold = 0, now = 0 } = {}) {
+      if (window.__surfLog) window.__surfLog.push(`${now.toFixed(1)} ${title} ${sub}`);
       msg = { title, sub, color, until: hold ? now + hold : Infinity }; msgDirty = true;
     },
     meter(v, label = '') {
