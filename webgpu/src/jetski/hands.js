@@ -20,7 +20,7 @@ export function createHands({ env, light, parent }) {
   })();
   // Wetsuit cuffs, so a hand never ends in the air.
   const cuffMat = new THREE.MeshBasicNodeMaterial({ fog: false }); cuffMat.colorNode = Fn(() => { const N = normalize(normalWorld), V = normalize(cameraPosition.sub(positionWorld)), z = uv().y, band = smoothstep(0.60, 0.62, z).mul(smoothstep(0.74, 0.72, z)), c = mix(vec3(0.012, 0.012, 0.015), vec3(1.0, 0.055, 0.32), band); return vec4(env.finish(c.mul(env.lit(N, light.x, light.y, light.z)).add(env.u.up.mul(pow(max(dot(N, V), 0).oneMinus(), 4)).mul(0.10).mul(light.x))), 1); })();
-  const cuffGeo = new THREE.LatheGeometry([[0, -0.012], [0.022, -0.012], [0.0275, -0.006], [0.0285, 0.01], [0.031, 0.05], [0.037, 0.10], [0.043, 0.15], [0.040, 0.158], [0, 0.160]].map(([r, z]) => new THREE.Vector2(r, z)), 20).rotateX(Math.PI / 2).scale(1.12, 0.86, 1);
+  const cuffGeo = new THREE.LatheGeometry([[0, -0.012], [0.022, -0.012], [0.0275, -0.006], [0.0285, 0.01], [0.031, 0.05], [0.035, 0.088], [0.032, 0.095], [0, 0.097]].map(([r, z]) => new THREE.Vector2(r, z)), 20).rotateX(Math.PI / 2).scale(1.12, 0.86, 1);
   const hands = {}, loader = new GLTFLoader(), _m = new THREE.Matrix4(), _r = new THREE.Matrix4(), _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
   const ready = Promise.all(['left', 'right'].map(async (side) => {
     const root = (await loader.loadAsync(new URL(`../../../vendor/hands/${side}.glb`, import.meta.url).href)).scene, bones = JOINTS.map((n) => root.getObjectByName(n));
