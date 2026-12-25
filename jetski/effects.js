@@ -88,7 +88,8 @@ export function createWake(scene, ocean) {
 // a curtain, and landings burst. Mist glows when the sun is behind it.
 // view() each frame gives the eye's position and the height of its picture
 // in pixels, so a drop is the right size on any screen and in the headset.
-export function createSpray(scene, sunColor, sunDir, N = 1100) {
+export function createSpray(scene, sunColor, sunDir) {
+  const N = 1100;
   const geo = new THREE.BufferGeometry();
   const pos = new Float32Array(N * 3);
   const life = new Float32Array(N);
@@ -144,7 +145,6 @@ export function createSpray(scene, sunColor, sunDir, N = 1100) {
   };
   const acc = new Map();
   return {
-    emit,
     view(camPos, pixelsHigh) { mat.uniforms.camPos.value.copy(camPos); mat.uniforms.halfH.value = pixelsHigh / 2; },
     // A jetski's spray. key keeps each one's emitters apart.
     emitCraft(key, dt, c, waterY) {

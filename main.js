@@ -22,10 +22,6 @@ import { createQuitButton } from './quit-button.js';
 import { createPlayButton } from './play-button.js';
 import { createJane } from './jane/jane.js';
 import { createSplatJane, JANE_SCANS } from './jane/splat-jane.js';
-import { createAmbience } from './ambience.js';
-import { createRoomSense, SENSE_FEATURES, DEPTH_INIT } from './room-sense.js';
-import { createMoneyRain } from './money-rain.js';
-import { createQuestLog } from './quest-log.js';
 
 const params = new URLSearchParams(location.search);
 const num = (name, def) => {
@@ -95,19 +91,6 @@ const FFR = Math.min(1, Math.max(0, num('ffr', 1)));
 // opening between the huts (Ilia, Nov 18: "Jane position 0,0,0").
 const JANE_SPOT = new THREE.Vector2(...(params.get('spot') || (STAGE ? '0,0' : '-0.68,-1.93')).split(',').map(Number));
 const MUSIC_VOLUME = Math.min(1, Math.max(0, num('music', 0.55)));
-// Money rain (money-rain.js): Ilia, Dec 23, "1:49-2:01" of the song. The 180
-// video's sound runs 11.07 s behind the song file (matched by their loudness
-// over the whole song), so it rains from 2:00.1 to 2:12.1 of the video.
-// ?rain=120.1,132.1 sets other video times (seconds); ?rain=0 turns it off.
-const VIDEO_SONG_OFFSET = 11.07;
-const RAIN_AT = (() => {
-  const v = (params.get('rain') || '').split(',').map(Number);
-  if (params.get('rain') === '0') return null;
-  if (v.length === 2 && v.every(Number.isFinite) && v[1] > v[0]) return v;
-  return [109 + VIDEO_SONG_OFFSET, 121 + VIDEO_SONG_OFFSET];
-})();
-// Test recorder (quest-log.js): ?test shows the report on the start card.
-const questLog = createQuestLog({ show: params.has('test') });
 
 // Room scan landmarks, as (x, z) in the scan's own coordinates. The scans have
 // y pointing down with the floor at y = 0, so they get flipped upright.
@@ -163,8 +146,6 @@ rig.add(camera);
 scene.add(rig);
 const listener = new THREE.AudioListener();
 camera.add(listener);
-// Surf, portal shimmer, whoosh, Jane's sparkle, paper, cash (ambience.js).
-const ambience = createAmbience({ listener, enabled: params.get('ambience') !== '0' });
 
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
@@ -294,10 +275,6 @@ const sparks = new THREE.Points(sparkGeo, sparkMaterial);
 sparks.frustumCulled = false;
 sparks.renderOrder = 11;
 ring.add(sparks);
-
-// The real room (room-sense.js): portal light on the real floor, walls and
-// furniture, shadows of the gull and the bill, real hands in front of them.
-const roomSense = createRoomSense({ renderer, scene, rig, portal, occlusion: params.get('occlusion') !== '0' });
 
 // ---------- splat world ----------
 
@@ -442,8 +419,6 @@ const splatJane = params.get('jane') === 'off' ? null : createSplatJane({
   chainEnd: JANE_POSES.length - 1,
   // The play button comes up as she changes into her last pose.
   onLastPose: () => onJaneLastPose(),
-  // Her change of pose sparkles from where she stands.
-  onMorph: () => { if (state.running) ambience.play('sparkle', splatJane.position().add(new THREE.Vector3(0, 1.1, 0)), 0.7); },
 });
 if (splatJane) {
   addEventListener('scene:arrived', () => splatJane.chain());
@@ -467,7 +442,6 @@ const fakeRoom = new THREE.Group();
     stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc,
   }));
   box.position.y = 1.3;
-  box.renderOrder = -70; // under the portal's light and the shadows, as passthrough is
   fakeRoom.add(box);
   fakeRoom.visible = false;
   scene.add(fakeRoom);
@@ -519,9 +493,7 @@ const billReady = gltfLoader.loadAsync('./assets/seagull/bill.glb').then((gltf) 
   mesh.scale.setScalar(s);
   mesh.position.set(0, 0, -8.54 * s);
   bill.add(mesh);
-  moneyRain = createMoneyRain({ scene, bill: mesh, texture: billTexture, ambience });
 });
-let moneyRain = null;
 
 // ---------- seagull ----------
 // Ilia's rigged gull (assets/seagull/seagull.glb, from SK_Mesh_Seagull.FBX and
@@ -800,8 +772,8 @@ if (params.get('preload') !== '0') {
   Promise.allSettled([unlocked, splatJane?.ready]).then(() => video.preload());
 }
 // Back 10 s, pause / play and close, within reach for as long as the video
-// plays: low and centred under the middle of the picture (Ilia, Nov 20; was
-// 45 degrees to the right since Nov 18). ?controls=0.4,0.32,0: how far below and out from the eyes
+// plays: low at the right, 45 degrees round from the middle of the picture
+// (Ilia, Nov 18). ?controls=0.4,0.32,45: how far below and out from the eyes
 // the plate's middle is (metres), and how far round to the right (degrees).
 const CONTROLS_AT = (params.get('controls') || '').split(',').map(parseFloat);
 const videoControls = new VideoControls({
@@ -828,9 +800,6 @@ anchor.add(playBall);
 function startVideo() {
   if (video.playing || !playBall.visible) return;
   video.prime(); // the player fills while the room fades
-  questLog.mark('video');
-  state.rainFired = false;
-  ambience.play('sparkle', playBall.getWorldPosition(new THREE.Vector3()), 0.5);
   stopMusic();
   playBall.userData.pressedAt = clock.now;
   state.lastPose = true; // from here on the button comes whenever it is asked for
@@ -844,9 +813,9 @@ function startVideo() {
   setTimeout(() => {
     worldRoot.visible = spark.visible = false;
     playBall.visible = false;
-    // Low under the middle of the picture, which faces the way the room does,
+    // Low at the right of the picture, which faces the way the room does,
     // measured from between the eyes (the XR camera stands a few centimetres
-    // behind them, which threw off any angle to the side).
+    // behind them, which turned 45 degrees into 51).
     videoControls.show(renderer.xr.isPresenting ? eyesInWorld() : camera, renderer.xr.isPresenting,
       new THREE.Vector3(0, 0, -1).applyQuaternion(pose.quaternion));
     window.dispatchEvent(new Event('scene:video-start'));
@@ -859,8 +828,6 @@ function startVideo() {
 }
 video.onEnded = () => {
   videoControls.hide();
-  questLog.note('video copy', `${video.label || '?'}${video.note ? ` (${video.note})` : ''}`);
-  questLog.mark('jane-room-after-video');
   worldRoot.visible = spark.visible = true;
   if (!state.running) return; // the session ended under it: nobody to greet
   playSong(betweenSong);
@@ -885,8 +852,6 @@ function makeSong(file, level) {
 }
 const songs = [makeSong('seagulls-love-too.mp3', 1), makeSong('on-my-own.mp3', BETWEEN_LEVEL)];
 const [introSong, betweenSong] = songs;
-// Seagulls Love Too comes muffled through the portal and opens up on the way in.
-ambience.routeSong(introSong.el);
 const music = introSong.el;
 // Call inside the Enter / Preview click so the browser lets them play with sound.
 function unlockMusic() {
@@ -1171,19 +1136,7 @@ function startSequence() {
   // Jane is in the room already, in her first pose, seen through the portal.
   splatJane?.appear(0, false, false);
   startMusic();
-  ambience.setSongOpen(0, 0.05);
-  state.shimmered = false;
-  state.rainFired = false;
-  moneyRain?.clear(0);
-  if (!sound.surfPortal && ambience.enabled) {
-    sound.surfPortal = ambience.loop('surf');
-    sound.surfAll = ambience.loop('surf');
-    sound.paper = ambience.loop('rustle');
-  }
-  questLog.mark('mixed-reality');
 }
-// Loops of ambience.js: surf through the portal, surf all round, the bill's paper.
-const sound = { surfPortal: null, surfAll: null, paper: null };
 
 const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), camLocal = new THREE.Vector3(), camWorld = new THREE.Vector3();
 
@@ -1198,7 +1151,6 @@ function update(t, dt) {
   rig.updateMatrixWorld(true);
   if (!state.arrived && T >= T_ARRIVE) {
     state.arrived = true;
-    questLog.mark('jane-room');
     window.dispatchEvent(new Event('scene:arrived'));
   }
 
@@ -1222,15 +1174,6 @@ function update(t, dt) {
     state.insideAt = T;
     setWorldMasked(false);
     portalMask.visible = false;
-    // Through: a rush of air, and the song opens up.
-    ambience.play('whoosh', null, 0.55);
-    ambience.setSongOpen(1, 1.6);
-    questLog.mark('flight');
-  }
-  // The portal opens with a shimmer, from where it is.
-  if (!state.shimmered && T >= T_PORTAL) {
-    state.shimmered = true;
-    ambience.play('shimmer', anchor.localToWorld(new THREE.Vector3(0, pp.y, pp.z)), 0.6);
   }
   if (state.inside) {
     const k = clamp01((T - state.insideAt) / 1.0);
@@ -1352,17 +1295,6 @@ function update(t, dt) {
     gullVoice.setLevel(0, 0.3);
   }
 
-  // Surf: through the portal while it is open in the real room, then all
-  // round, quietly, in Jane's room (not during the video or the race).
-  if (sound.surfPortal) {
-    const open = state.inside ? 0 : clamp01((T - T_PORTAL) / 1.2);
-    sound.surfPortal.set(0.45 * open, anchor.localToWorld(v1.set(0, pp.y, pp.z - 0.4)));
-    sound.surfAll.set(state.inside && !video.playing && !raceBox.on ? 0.08 : 0, null, 1.5);
-    // Paper flutter on the falling bill, and while the gull carries it off.
-    const paper = bill.visible ? (T < T_GRAB ? 0.32 : 0.12) : 0;
-    sound.paper.set(paper, bill.visible ? bill.getWorldPosition(v1) : null, 0.15);
-  }
-
   // The play button comes up with Jane's last pose. Without her splat it
   // comes up a second after arriving (unless the conversation brings it up);
   // if her last pose never comes (a scan still loading), after half a minute.
@@ -1471,9 +1403,6 @@ function enterRace() {
   if (!r || raceBox.on) return false;
   raceBox.on = true;
   stopMusic(true);
-  moneyRain?.clear(0.8);
-  sound.surfAll?.set(0, null, 0.3);
-  questLog.mark('race');
   gullVoice.setLevel(0, 0.2);
   playBall.visible = false;
   $('replay').hidden = true;
@@ -1493,7 +1422,6 @@ function leaveRace(result, quiet = false) {
   raceBox.on = false;
   raceBox.api.stop();
   if (quiet) return;
-  questLog.mark('jane-room-after-race');
   playSong(betweenSong);
   if (!renderer.xr.isPresenting) $('replay').hidden = false;
   window.dispatchEvent(new CustomEvent('scene:jetski-end', { detail: result || null }));
@@ -1533,11 +1461,9 @@ window.sceneApi = sceneApi;
 const jane = createJane(sceneApi);
 
 // ---------- startup ----------
-const catchers = [];
 
 let loaded = false;
 renderer.setAnimationLoop((time, frame) => {
-  questLog.frame(time, renderer.xr.getSession());
   // The race draws its own world while it runs. If it breaks, back to the room.
   if (raceBox.on) {
     try { raceBox.api.frame(time, frame); return; } catch (err) {
@@ -1604,38 +1530,6 @@ renderer.setAnimationLoop((time, frame) => {
     });
   }
   if (quitButton.update(quitPointers, quitPressed, dt, t)) quitExperience();
-  // The real room, until the portal is crossed (room-sense.js).
-  const T = state.fixedT ?? (t - state.start);
-  roomSense.update(frame, renderer.xr.getReferenceSpace(), {
-    t, mr: state.running && !state.inside && !video.playing,
-    open: portal.visible ? clamp01((T - T_PORTAL) / 1.2) : 0,
-    casters: [{ object: gull, size: 0.32, long: 1.4 }, { object: bill, size: 0.16 }],
-  });
-  // Money rain at its moment in the video; bills can be caught.
-  if (moneyRain) {
-    if (RAIN_AT && video.playing) {
-      const vt = video.currentTime;
-      if (vt < RAIN_AT[0] - 1) state.rainFired = false; // went back before it
-      if (!state.rainFired && vt >= RAIN_AT[0] && vt < RAIN_AT[1]) {
-        state.rainFired = true;
-        head.updateMatrixWorld(true);
-        moneyRain.start(new THREE.Vector3().setFromMatrixPosition(head.matrixWorld),
-          new THREE.Vector3(0, 0, -1).applyQuaternion(anchor.quaternion), RAIN_AT[1] - vt);
-        questLog.mark('money-rain');
-      }
-    }
-    catchers.length = 0;
-    for (const p of fingertips) catchers.push({ position: p });
-    for (const { c } of pointers) {
-      const src = c.userData.source;
-      if (!inXr || !src || src.hand) continue;
-      catchers.push({
-        position: c.getWorldPosition(c.userData.at || (c.userData.at = new THREE.Vector3())),
-        pulse: () => src.gamepad?.hapticActuators?.[0]?.pulse?.(0.7, 35),
-      });
-    }
-    moneyRain.update(t, dt, catchers, camWorld.setFromMatrixPosition(head.matrixWorld));
-  }
   if (DEBUG) {
     clock.frames++;
     if (t - clock.fpsT > 0.5) {
@@ -1666,7 +1560,6 @@ const allReady = sceneReady.then(() => {
 });
 allReady.then(() => {
   loaded = true;
-  questLog.loaded();
   statusEl.textContent = 'Ready.';
   checkXr();
 }).catch((err) => {
@@ -1691,29 +1584,10 @@ async function enterXr() {
   jane.prepareMic(); // ask for the mic now, not inside the headset
   unlockMusic();
   try {
-    // The room's planes and mesh and the depth sensor (room-sense.js), if the
-    // headset has them (?sense=0 / ?occlusion=0 leave them out). Should a
-    // browser turn the request down for them, it goes again without.
-    const base = { requiredFeatures: ['local-floor'], optionalFeatures: ['hand-tracking', 'layers'] };
-    const extra = params.get('sense') === '0' ? [] : [...SENSE_FEATURES];
-    const depth = params.get('occlusion') !== '0';
-    if (depth) extra.push('depth-sensing');
-    const sense = extra.filter((f) => f !== 'depth-sensing');
-    const tries = [
-      depth && { ...base, optionalFeatures: [...base.optionalFeatures, ...extra], ...DEPTH_INIT },
-      sense.length && { ...base, optionalFeatures: [...base.optionalFeatures, ...sense] },
-      base,
-    ].filter(Boolean);
-    let session;
-    for (let i = 0; i < tries.length && !session; i++) {
-      try {
-        session = await navigator.xr.requestSession('immersive-ar', tries[i]);
-      } catch (err) {
-        if (i === tries.length - 1) throw err;
-        console.info('Room features turned down, asking for fewer:', err.message || err);
-      }
-    }
-    questLog.session(session);
+    const session = await navigator.xr.requestSession('immersive-ar', {
+      requiredFeatures: ['local-floor'],
+      optionalFeatures: ['hand-tracking', 'layers'],
+    });
     renderer.setClearColor(0x000000, 0);
     video.unlock();
     listener.context.resume();
@@ -1747,9 +1621,6 @@ async function enterXr() {
       gullVoice.setLevel(0, 0.1);
       $('ui').hidden = false;
       stopMusic(true);
-      moneyRain?.clear(0);
-      for (const l of Object.values(sound)) l?.set(0, null, 0.1);
-      questLog.end();
       window.dispatchEvent(new Event('scene:session-end'));
     });
     // Give tracking a moment to settle before reading the head pose.
@@ -1783,7 +1654,7 @@ renderer.domElement.addEventListener('click', (e) => {
   if (playBall.visible && rc.intersectObjects(playButton.hits, false).length) startVideo();
 });
 window.__startVideo = startVideo;
-window.__debug = { questLog, roomSense, ambience, get moneyRain() { return moneyRain; }, sound, state, room, playBall, playButton, video, worldRoot, gull, bill, splatJane, music, songs, spark, videoControls, gullVoice, raceBox, enterRace, leaveRace, hands, quitButton, times: { T_PORTAL, T_GLIDE, T_ARRIVE } };
+window.__debug = { state, room, playBall, playButton, video, worldRoot, gull, bill, splatJane, music, songs, spark, videoControls, gullVoice, raceBox, enterRace, leaveRace, hands, quitButton, times: { T_PORTAL, T_GLIDE, T_ARRIVE } };
 
 // Test hook: freeze the sequence at a given time (seconds).
 window.__setSequenceTime = (T) => { state.fixedT = T; };

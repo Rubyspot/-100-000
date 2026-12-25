@@ -121,12 +121,11 @@ function particleModifier(scan, unit, form, gone, sparks) {
 // rest are shown on their own (appear). hold: seconds each pose shows before
 // the next; morph: seconds a change takes. onLastPose: called once each time
 // the chain gets to its last pose (as the change into it starts, or at once
-// when no pose is left to go to). onMorph: called as each change (or forming
-// out of particles) starts, for its sound.
+// when no pose is left to go to).
 export function createSplatJane({
   parent, spot, faceTo, spark, height = 1.75, sparks = SPARKS, hold = HOLD_SEC, morph = MORPH_SEC,
   scans = [JANE_SCANS.surf, JANE_SCANS.new, JANE_SCANS.sing], chainEnd = scans.length - 1,
-  onLastPose = null, onMorph = null,
+  onLastPose = null,
 }) {
   const lag = morph * 0.2; // the incoming scan's wave trails the outgoing one's
   const root = new THREE.Group();
@@ -217,7 +216,6 @@ export function createSplatJane({
       st.mode = w.form ? 'forming' : (st.next >= 0 ? 'hold' : 'still');
       st.t0 = st.now;
       setFilter();
-      if (w.form && onMorph) onMorph();
       if (st.next < 0) atEnd();
     };
     show();
@@ -266,7 +264,6 @@ export function createSplatJane({
         st.mode = 'morph';
         st.t0 = t;
         setFilter();
-        if (onMorph) onMorph();
         if (nextOf(st.next) < 0) atEnd(); // the change into the last one
       } // still loading: hold on until it is there
     } else if (st.mode === 'morph') {
