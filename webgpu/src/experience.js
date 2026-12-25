@@ -4,7 +4,9 @@
 // This is the submitted build's main.js, ported: the same timeline, gull,
 // bill, portal, flight, music and buttons, and the same modules for the
 // video, its controls, the play and quit buttons, hands, sounds, the money
-// rain and Jane's conversation, used as they are from the site's root. What
+// rain and Jane's conversation. Those still on the site (it went back to the
+// Nov 18 build on Dec 25) are used from its root; the ones it lost or changed
+// since Dec 23 are copied in src/legacy/ as they were then. What
 // changed: the renderer (src/backend.js picks the backend), the splats (the
 // room and Jane's poses with their particle swirl are one Radix renderer,
 // src/splat-world.js), the portal's ring and sparks (TSL), and the old
@@ -22,22 +24,22 @@
 // plays. After the video Jane offers the jetski race: a toy jetski stands in
 // front of the player, and touching it starts the race (jetski/race.js) right
 // here, in the same session. Back from the race, the video's play button
-// stands beside the jetski.
+// stands beside the jetski. (Here, for now, the toy jetski opens /jetski/.)
 import * as THREE from 'three/webgpu';
 import { abs, atan, cos, exp, float, fract, instancedBufferAttribute, length, max, min, positionLocal, sin, uniform, uv, vec3, vec4 } from 'three/tsl';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createRenderer } from '@sparkjsdev/radix';
 import { Video180 } from '../../video.js';
-import { VideoControls } from '../../video-controls.js';
+import { VideoControls } from './legacy/video-controls.js';
 import { GullVoice } from '../../audio.js';
 import { createHands } from '../../hands.js';
 import { createQuitButton } from '../../quit-button.js';
 import { createPlayButton } from '../../play-button.js';
 import { createJane } from '../../jane/jane.js';
-import { createAmbience } from '../../ambience.js';
-import { createRoomSense, SENSE_FEATURES } from '../../room-sense.js';
-import { createMoneyRain } from '../../money-rain.js';
-import { createQuestLog } from '../../quest-log.js';
+import { createAmbience } from './legacy/ambience.js';
+import { createRoomSense, SENSE_FEATURES } from './legacy/room-sense.js';
+import { createMoneyRain } from './legacy/money-rain.js';
+import { createQuestLog } from './legacy/quest-log.js';
 import { pickBackend } from './backend.js';
 import { createSplatWorld, JANE_FIT } from './splat-world.js';
 import { installGlslPorts, toLinear } from './glsl-ports.js';
@@ -1467,34 +1469,11 @@ function updatePlayBall(T, t, dt) {
 // back to Jane's room ('scene:jetski-end' carries the result). ?race=0 leaves
 // it out; if it can't be loaded, the jetski opens the race's own page.
 const raceBox = { api: null, on: false, ref: null };
-// The ride's own switches work on this page too: ?bar=below,ahead (grips this
-// far below and ahead of the eyes, metres), ?riser=, ?steer=1.3 (how strongly
-// the hands steer), ?throttle=any (either hand), ?vignette=0, ?streaks=0,
-// ?heave=0 (see jetski/README.md).
-const raceBar = (params.get('bar') || '').split(',').map(parseFloat);
-const raceRiser = parseFloat(params.get('riser'));
-const raceSteer = parseFloat(params.get('steer'));
-// The race's shaders aren't ported yet: ?race=1 tries it here; without it
-// the toy jetski opens the race's own page, as when it couldn't be loaded.
-const raceReady = (params.get('race') !== '1' ? Promise.resolve(null) : import('../../jetski/race.js').then(({ createRace }) => {
-  const r = createRace({
-    renderer, embedded: true,
-    onExit: (result) => leaveRace(result),
-    options: {
-      debug: DEBUG,
-      music: MUSIC_VOLUME > 0,
-      autopilot: params.has('autopilot') ? (params.get('autopilot') || true) : false, // rides itself, for tests
-      vignette: params.get('vignette') !== '0',
-      streaks: params.get('streaks') !== '0',
-      heave: params.get('heave') === '0' ? 0 : 1,
-      ...(raceBar.length === 2 && raceBar.every(Number.isFinite) ? { below: raceBar[0], ahead: raceBar[1] } : {}),
-      ...(Number.isFinite(raceRiser) ? { riser: raceRiser } : {}),
-      ...(Number.isFinite(raceSteer) ? { steer: raceSteer } : {}),
-      ...(params.get('throttle') === 'any' ? { throttle: 'any' } : {}),
-    },
-  });
-  return r.ready.then(() => { raceBox.api = r; return r; });
-})).catch((err) => { console.warn('The jetski race did not load:', err); return null; });
+// The old race (jetski/race.js) isn't loaded here: its shaders are GLSL, and
+// the site's copy went back to the Nov 18 build with the Dec 25 rollback. The
+// rebuilt jetski game (src/jetski/) comes in as a scene of the shell; until
+// then the toy jetski opens the race's own page.
+const raceReady = Promise.resolve(null);
 
 function enterRace() {
   const r = raceBox.api;
