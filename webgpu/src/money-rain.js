@@ -115,6 +115,14 @@ export function createMoneyRain({ count, billTexture, center = new THREE.Vector3
       mesh.visible = true;
     },
     setPile(keep) { uRespawn.value = keep ? 0 : 1; },
+    // Where it rains: the middle of the floor disc and the height bills start from.
+    place(c, topY) {
+      uCenter.value.copy(c);
+      uFloor.value = c.y;
+      if (topY !== undefined) uTop.value = topY;
+    },
+    // Gone until the next start, which begins a new shower.
+    stop() { started = false; mesh.visible = false; },
     update(renderer, time, dt) {
       if (!started) return;
       uTime.value = time;
