@@ -293,14 +293,26 @@ room.onLastPose = () => host.offerVideo();
 await hands.ready;
 await renderer.compileAsync(scene, camera).catch((err) => console.warn('[director] shaders will be made as they are drawn:', err));
 // The games' environment maps: three's PMREM generator makes one the first
-// time a game's scene is drawn (while Jane talks). One small one now makes
-// its shaders, and the generator is kept so that they stay made.
+// time a game's scene is drawn (while Jane talks). Small ones now make its
+// shaders, and the generator is kept so that they stay made. A sky baked
+// into a half-float render target (the surf's) takes another shader than a
+// picture. So does making the mip maps of a plain 8-bit data texture (the
+// surf's seabed colours): one tiny one is uploaded now. Each kind of sky
+// needs its own generator, as a generator builds its shader for the first
+// texture it is given and only swaps the texture after that.
 try {
   const sky = new THREE.DataTexture(new Uint8Array(64 * 32 * 4).fill(128), 64, 32);
   sky.mapping = THREE.EquirectangularReflectionMapping;
   sky.needsUpdate = true;
-  window.__pmremWarm = { gen: new THREE.PMREMGenerator(renderer) };
-  window.__pmremWarm.map = window.__pmremWarm.gen.fromEquirectangular(sky);
+  const baked = new THREE.RenderTarget(64, 32, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false });
+  baked.texture.mapping = THREE.EquirectangularReflectionMapping;
+  const mips = new THREE.DataTexture(new Uint8Array(4 * 4 * 4), 4, 4);
+  mips.generateMipmaps = true;
+  mips.minFilter = THREE.LinearMipmapLinearFilter;
+  mips.needsUpdate = true;
+  renderer.initTexture(mips);
+  const gens = [new THREE.PMREMGenerator(renderer), new THREE.PMREMGenerator(renderer)];
+  window.__pmremWarm = { gens, maps: [gens[0].fromEquirectangular(sky), gens[1].fromEquirectangular(baked.texture)], keep: [baked, mips] };
 } catch (err) { console.warn('[director] environment shaders will be made later:', err.message || err); }
 // The video loads behind the start card.
 shell.load('video').then((v) => v.preload()).catch((err) => console.warn('[director] video:', err));

@@ -143,9 +143,24 @@ function prepareAhead(renderer, direct) {
       return made;
     };
     const done = last.then(run);
-    last = done.catch(() => direct?.reset());
+    // The next one starts in a task of its own. three's slices await between
+    // setting the renderer up for a compile and putting it back, so a caller
+    // resumed in the same go (draw the bake now that it's prepared) would
+    // find it still set up for the next compile: with ?direct=1 its context,
+    // and the bake's shader would be made again for that.
+    last = done.catch(() => direct?.reset()).then(nextTask);
     return done;
   };
+}
+
+// A task after the current one, without the timers' slowdown in a page that
+// isn't shown (as during a headset session).
+function nextTask() {
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => { channel.port1.close(); resolve(); };
+    channel.port2.postMessage(null);
+  });
 }
 
 // The camera to prepare for: where there is a headset, one with two eyes. In a
