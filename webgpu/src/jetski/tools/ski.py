@@ -35,7 +35,6 @@ for s in (-1, 1):
     tube(G(s, .02), G(s, 1.02), .0205, .0205, 4, bar); tube(G(s, .97), G(s, 1.10), .026, .024, 5, bar)
     for k in range(6): tube(G(s, .12+k*.14), G(s, .17+k*.14), .0222, .0222, 4, bar, 12)
     d = Vector((0, -.006, -.043)); tube(G(s, -.06)+d*.8, G(s, .82)+d*1.15, .0062, .0045, 5, bar, 8)                        # throttle and brake levers
-tube(C+Vector((-.2, .02, .004)), C+Vector((-.2, .032, .006)), .010, .010, 0, bar, 10)                                       # start button
 allT = hull+bar; tree = BVHTree.FromPolygons([c[0] for t in allT for c in t], [(i*3, i*3+1, i*3+2) for i in range(len(allT))]); rng = np.random.default_rng(2); D = [Vector(d).normalized() for d in rng.normal(size=(96, 3))]; memo = {}
 def shade(p, n):
     k = (round(p.x, 3), round(p.y, 3), round(p.z, 3), round(n.x, 1), round(n.y, 1), round(n.z, 1))

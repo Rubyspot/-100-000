@@ -18,7 +18,7 @@ import {
 import { THREE, gunzip, loadTexture } from './env.js';
 
 export const SWELL = [ // toward (deg from +x), wavelength (m), amplitude (m)
-  [25, 62, 0.42], [-12, 37, 0.34], [62, 23, 0.17], [-58, 14.5, 0.085], [112, 9, 0.042], [-145, 5.7, 0.02],
+  [25, 62, 0.34], [-12, 37, 0.26], [62, 23, 0.15], [-58, 14.5, 0.085], [112, 9, 0.042], [-145, 5.7, 0.02],
 ].map(([deg, L, A]) => { const a = deg * Math.PI / 180, k = 2 * Math.PI / L; return { dx: Math.cos(a), dz: Math.sin(a), k, w: Math.sqrt(9.81 * k), A }; });
 
 const tex = (data, w, h, format, type, filter = THREE.LinearFilter) => { const t = new THREE.DataTexture(data, w, h, format, type); t.minFilter = t.magFilter = filter; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true; return t; };

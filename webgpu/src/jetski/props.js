@@ -41,7 +41,7 @@ export async function createProps({ env, course, data, font }) {
   })();
   const parts = {}; glb.scene.updateMatrixWorld(true);
   for (const o of glb.scene.children) {
-    const geos = []; o.traverse((m) => { if (!m.isMesh) return; const g = m.geometry.clone(), n = g.attributes.position.count, kind = o.name === 'buoy' ? 3 : KIND[m.material.name] ?? 2; for (const a of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'color'].includes(a)) g.deleteAttribute(a); const src = g.attributes.color, col = new Float32Array(n * 4); for (let i = 0; i < n; i++) { col[i * 4] = src.getX(i); col[i * 4 + 1] = src.getY(i); col[i * 4 + 2] = src.getZ(i); col[i * 4 + 3] = src.getW(i); } g.setAttribute('color', new THREE.BufferAttribute(col, 4)); g.setAttribute('kind', new THREE.BufferAttribute(new Float32Array(n).fill(kind), 1)); geos.push(g); });
+    const geos = []; o.traverse((m) => { if (!m.isMesh) return; const g = m.geometry.clone(), n = g.attributes.position.count, kind = o.name === 'buoy' ? 3 : KIND[m.material.name] ?? 2; for (const a of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'color'].includes(a)) g.deleteAttribute(a); const src = m.geometry.attributes.color_1 || g.attributes.color, col = new Float32Array(n * 4); for (let i = 0; i < n; i++) { col[i * 4] = src.getX(i); col[i * 4 + 1] = src.getY(i); col[i * 4 + 2] = src.getZ(i); col[i * 4 + 3] = src.getW(i); } g.setAttribute('color', new THREE.BufferAttribute(col, 4)); g.setAttribute('kind', new THREE.BufferAttribute(new Float32Array(n).fill(kind), 1)); geos.push(g); });
     if (geos.length) parts[o.name] = mergeGeometries(geos);
   }
   const group = new THREE.Group(), batches = {};

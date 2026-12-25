@@ -234,7 +234,9 @@ export class Sfx {
     this.ctx = listener.context;
     const ctx = this.ctx;
     SR = ctx.sampleRate;
-    this.master = ctx.createGain(); this.master.connect(listener.getInput());
+    this.master = ctx.createGain();
+    const limit = ctx.createDynamicsCompressor(); limit.threshold.value = -8; limit.knee.value = 6; limit.ratio.value = 12; limit.attack.value = 0.003; limit.release.value = 0.2; // a splash on top of everything must not clip
+    this.master.connect(limit).connect(listener.getInput());
     this.buffers = {
       engine: makeEngineLoop(ctx),
       noise: makeNoiseLoop(ctx, 3, 1, 0.25),

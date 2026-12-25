@@ -45,7 +45,7 @@ export class Craft {
       if (r > top) { top = r; vs = 0; hard = 5.5; ramp = true; const r2 = env.ramp(px + fx * 0.3, pz + fz * 0.3); if (r2 > -50) vs = (r2 - r) / 0.3 * uu; }
       const d = top - py; if (d <= 0) continue; wet++; if (i === 9) intake = d > 0.02;
       const a = p[3], im = Math.min(1, d / 0.10), rel = vpy - vs;
-      let f = KB * hard * a * Math.min(d, 0.55) - CB * hard * a * rel * (rel < 0 ? 1 : 0.55) * im;
+      let f = KB * hard * a * Math.min(d, 0.55) - CB * hard * a * rel * (rel < 0 ? 1 : 0.85) * im;
       // Planing: the bottom meets the water at the hull's trim plus its own curve toward the bow.
       if (hard === 1) f += 15 * a * uu * uu * im * clamp(this.pitch + 0.040 + (p[2] < 0 ? -p[2] * 0.055 : 0), 0, 0.34);
       if (f < 0) f = 0; f = Math.min(f, MASS * 26 * a / 3);
@@ -68,7 +68,7 @@ export class Craft {
     // She banks into the turn, and with the rider.
     const bank = clamp(this.wy * uu / G * 0.62 + (ctl.lean || 0) * 0.24, -0.52, 0.52);
     if (w > 0) { Tr += (bank - this.roll) * 2400 * Math.min(1, w * 2) - this.wr * 420; Tp += -this.wp * 640 + (ctl.pitch || 0) * 260; }
-    else { Tr += -this.roll * 260 - this.wr * 90; Tp += -(this.pitch + 0.03 - (ctl.pitch || 0) * 0.30) * 520 - this.wp * 260; }
+    else { Tr += -this.roll * 260 - this.wr * 90; Tp += -(this.pitch + 0.03 - (ctl.pitch || 0) * 0.30) * 900 - this.wp * 420; }
     this.wp += Tp / IP * h; this.wr += Tr / IR * h; this.pitch += this.wp * h; this.roll += this.wr * h; this.yaw += this.wy * h;
     if (this.pitch > 0.7 || this.pitch < -0.5) { this.pitch = clamp(this.pitch, -0.5, 0.7); this.wp *= 0.2; } if (Math.abs(this.roll) > 0.7) { this.roll = clamp(this.roll, -0.7, 0.7); this.wr *= 0.2; }
     this.vx += (Fu * fx + Fv * rx) / MASS * h; this.vz += (Fu * fz + Fv * rz) / MASS * h; this.vy += (Fy / MASS - G) * h; if (w > 0.3) this.vy *= 1 - 0.9 * h;
@@ -120,12 +120,12 @@ export function bump(a, b) {
 
 // Rides the racing line: Jane, and the test rider.
 export function pilot(c, course, s, side = 0, skill = 1) {
-  const n = course.n, look = 5.5 + c.speed * 0.52, i = (s.i + Math.round(look / course.step)) % n; let lat = course.lat[i] + side;
+  const n = course.n, look = 7.85 + c.speed * 0.5, i = (s.i + Math.round(look / course.step)) % n; let lat = course.lat[i] + side;
   const f = course.half[i] - 2.4; lat = clamp(lat, -f, f); let tx = course.x[i] + course.rx(i) * lat, tz = course.z[i] + course.rz(i) * lat;
   for (const r of course.ramps) { let d = r.d - s.i * course.step; if (d < -course.length / 2) d += course.length; if (d > 1 && d < 34) { const k = Math.min(clamp(side, -1, 1), 1); tx = r.x + r.tx * 4.7 - r.tz * k; tz = r.z + r.tz * 4.7 + r.tx * k; } }
   const o = s.i, l0 = clamp(course.lat[o] + side, 2.4 - course.half[o], course.half[o] - 2.4), cross = clamp((c.x - course.x[o] - course.rx(o) * l0) * course.rx(o) + (c.z - course.z[o] - course.rz(o) * l0) * course.rz(o), -4, 4);
   const rel = course.wrap(Math.atan2(-(tx - c.x), -(tz - c.z)) - c.yaw);
   // How sharp it gets ahead, and the speed that allows.
-  let worst = 0; for (let k = 4; k < 34; k += 5) { const a = (s.i + k) % n, b = (a + 9) % n, q = Math.abs(course.wrap(Math.atan2(course.tx[b], course.tz[b]) - Math.atan2(course.tx[a], course.tz[a]))) / (9 * course.step); worst = Math.max(worst, q); }
-  const vmax = Math.sqrt(GRIP * 0.95 * skill / Math.max(worst, 0.012)); return { steer: clamp(rel * 2.9 + cross * 0.07 - c.wy * 0.22, -1, 1), throttle: clamp((vmax - c.speed) * 0.5 + 0.7, 0.25, 1), lean: 0, pitch: 0 };
+  let worst = 0; for (let k = 4; k < 52; k += 5) { const a = (s.i + k) % n, b = (a + 9) % n, q = Math.abs(course.wrap(Math.atan2(course.tx[b], course.tz[b]) - Math.atan2(course.tx[a], course.tz[a]))) / (9 * course.step); worst = Math.max(worst, q); }
+  const vmax = Math.sqrt(GRIP * skill / Math.max(worst, 0.012)); return { steer: clamp(rel * 4.9 + cross * 0.068 - c.wy * 0.5, -1, 1), throttle: clamp((vmax - c.speed) * 0.5 + 0.7, 0.25, 1), lean: 0, pitch: 0 };
 }

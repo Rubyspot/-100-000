@@ -65,8 +65,9 @@ export async function createSki({ env, paint, font, riser = SEAT.riser }) {
   const grips = [-0.300, 0.300].map((x) => { const g = new THREE.Object3D(); g.position.set(x, -0.021, 0.071); bar.add(g); return g; });
   const sample = { x: 1, y: 1, z: 0 };
   return { root, body, bar, grips, mat, light, eye: new THREE.Vector3(0, bar.position.y + SEAT.below, 0),
-    place(c, water, dt, bank = 1) {
-      root.position.set(c.x, c.y, c.z); root.rotation.y = c.yaw; body.rotation.set(c.pitch, 0, c.roll * bank, 'YXZ'); bar.rotation.y = c.steer * 0.42;
+    // steady: how much of the hull's own rocking shows (less for the one you sit on).
+    place(c, water, dt, steady = 1) {
+      root.position.set(c.x, c.y, c.z); root.rotation.y = c.yaw; body.rotation.set(c.pitch * (0.4 + 0.6 * steady), 0, c.roll * steady, 'YXZ'); bar.rotation.y = c.steer * 0.42;
       water.light(c.x, c.z, sample); const k = Math.min(1, dt * 7), l = light.value; l.x += (sample.x - l.x) * k; l.y += (sample.y - l.y) * k; l.z += (sample.z - l.z) * k;
     } };
 }

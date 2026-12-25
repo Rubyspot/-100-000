@@ -73,6 +73,6 @@ export async function createLand({ env, rect }) {
   const p = new THREE.Vector3();
   return {
     group, material: mat, chunks, canopy,
-    update(eye, near = 95) { for (const c of chunks) { const d = c.box.distanceToPoint(p.copy(eye)); c.meshes[0].visible = d < near; c.meshes[1].visible = d >= near; } },
+    update(eye, near = 72) { for (const c of chunks) { const d = c.box.distanceToPoint(p.copy(eye)); c.meshes[0].visible = d < near; c.meshes[1].visible = d >= near; c.meshes[0].renderOrder = c.meshes[1].renderOrder = d / 2000 - 2; /* near first: what it hides is not shaded */ } },
   };
 }

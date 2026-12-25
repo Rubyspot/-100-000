@@ -1,8 +1,8 @@
-// Palms on the beaches, leaf clumps along the rims, vines under the ledges,
+// Palms on the beaches, leaf clumps along the rims
 // and the lanterns in the cave. Leaves are cards from one atlas modelled in
 // Blender (tools/foliage.py); each plant carries its baked light.
 import {
-  Fn, attribute, cameraPosition, clamp, cos, cross, dot, float, max, mix, normalize, positionGeometry, positionWorld, pow, sin, smoothstep, texture, uv, varying, vec2, vec3, vec4, length,
+  Fn, select, attribute, cameraPosition, clamp, cos, cross, dot, float, max, mix, normalize, positionGeometry, positionWorld, pow, sin, smoothstep, texture, uv, varying, vec2, vec3, vec4, length,
 } from 'three/tsl';
 import { THREE, gunzip, loadTexture } from './env.js';
 
@@ -39,16 +39,17 @@ function frond(g, top, az, rise, L, W, seg, tile, droop) {
 // A coconut palm: a trunk that leans and curves up, about 7.5 m to the crown.
 const bend = (t, k) => V(1.55 * t * t * (0.5 + 0.35 * k), 7.4 * t * (1 - 0.04 * k), 0.4 * Math.sin(t * 2.4 + k));
 function palm(kind, near) {
-  const trunk = new Geo(), leaves = new Geo(), rings = near ? 9 : 3, sides = near ? 8 : 4;
+  // Far away one mesh is enough: the trunk takes its colour from a dead leaf.
+  const leaves = new Geo(), trunk = near ? new Geo() : leaves, [du0, dv0, du1, dv1] = UVF.dead, rings = near ? 9 : 3, sides = near ? 8 : 4;
   for (let i = 0; i <= rings; i++) {
     const t = i / rings, c = bend(t, kind), r = 0.115 + 0.13 * Math.exp(-t * 9) - 0.03 * t;
-    for (let s = 0; s <= sides; s++) { const a = s / sides * Math.PI * 2, n = V(Math.cos(a), 0, Math.sin(a)); trunk.v(c.clone().addScaledVector(n, r), n, s / sides, t * 5, t * 0.25); }
+    for (let s = 0; s <= sides; s++) { const a = s / sides * Math.PI * 2, n = V(Math.cos(a), 0, Math.sin(a)); trunk.v(c.clone().addScaledVector(n, r), n, near ? s / sides : du0 + du1 * 0.5, near ? t * 5 : dv0 + dv1 * 0.5, t * 0.25); }
     if (i) for (let s = 0; s < sides; s++) { const o = i * (sides + 1) + s; trunk.quad(o - sides - 1, o, o + 1, o - sides); }
   }
   const top = bend(1, kind), n = near ? 20 : 10; let h = 7 + kind * 3;
   const rnd = () => ((h = (h * 16807) % 2147483647) / 2147483647); for (let i = 0; i < 9; i++) rnd();
   for (let i = 0; i < n; i++) { const t = (i + 0.5) / n; frond(leaves, top, i * 2.39996 + rnd() * 0.4, 1.25 - 1.5 * t + rnd() * 0.15, 3.5 + rnd() * 0.7, near ? 1.35 : 1.6, near ? 5 : 2, t > 0.9 && near ? 'dead' : 'frond', 0.55 + 0.5 * t); }
-  return { trunk: trunk.build(), leaves: leaves.build() };
+  return { trunk: near ? trunk.build() : null, leaves: leaves.build() };
 }
 // A leaf clump: cards leaning out of a mound. Its light treats it as round.
 function clump(tile, cards) {
@@ -57,15 +58,6 @@ function clump(tile, cards) {
     const a = i * 2.39996, t = i / cards, tilt = i === 0 ? 0 : 0.55 + 0.75 * t, c = V(Math.cos(a) * 0.55 * (i ? 1 : 0), 0.75 - 0.42 * t, Math.sin(a) * 0.55 * (i ? 1 : 0));
     const n = V(Math.cos(a) * Math.sin(tilt), Math.cos(tilt), Math.sin(a) * Math.sin(tilt)), s = V(-Math.sin(a), 0, Math.cos(a)), b = n.clone().cross(s), R = 1.15 - 0.2 * t;
     const q = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => { const p = c.clone().addScaledVector(s, x * R).addScaledVector(b, y * R); return g.v(p, p.clone().sub(V(0, -0.35, 0)).normalize(), u0 + du * (0.5 + x * 0.5), v0 + dv * (0.5 + y * 0.5), 0.35 * Math.max(0, p.y)); }); g.quad(...q);
-  }
-  return g.build();
-}
-function vine() {
-  const g = new Geo(), [u0, v0, du, dv] = UVF.vine;
-  for (const [x, z, r, w] of [[0, 0.12, 0, 2.6], [-0.9, 0.3, 0.7, 1.8], [0.9, 0.3, -0.7, 1.8]]) {
-    const c = Math.cos(r), s = Math.sin(r), rows = [];
-    for (let k = 0; k <= 2; k++) rows.push([-0.5, 0.5].map((e) => g.v(V(x + e * w * c, 0.3 - k * 1.6, z - e * w * s), V(s * 0.4, 0.2, 1).normalize(), u0 + du * (e + 0.5), v0 + dv * k / 2, k * 0.4)));
-    for (let k = 0; k < 2; k++) g.quad(rows[k][0], rows[k][1], rows[k + 1][1], rows[k + 1][0]);
   }
   return g.build();
 }
@@ -84,7 +76,8 @@ export async function createPlants({ env, course }) {
   const leaf = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, fog: false, alphaTest: 0.42 });
   leaf.positionNode = place();
   leaf.colorNode = Fn(() => {
-    const c = texture(atlas, uv()), nm = texture(atlasN, uv()).xyz.mul(2).sub(1);
+    // Clumps share one mesh; the kind picks their leaves in the atlas.
+    const at = varying(uv().add(select(i1.y.lessThan(-0.5), select(i1.y.lessThan(-1.5), vec2(0.25, 0.5), vec2(0.25, 0)), vec2(0, 0))), 'vLeafUv'), c = texture(atlas, at), nm = texture(atlasN, at).xyz.mul(2).sub(1);
     const N = normalize(normalize(vN).add(vec3(nm.x, 0, nm.y).mul(0.55)));
     const V = normalize(cameraPosition.sub(positionWorld));
     const L = env.lit(N, vL.x.mul(0.85).add(0.1), vL.y, float(0));
@@ -102,16 +95,11 @@ export async function createPlants({ env, course }) {
   const group = new THREE.Group(), cells = [];
   const add = (geo, mat, min, max) => { const m = new THREE.Mesh(geo, mat); m.matrixAutoUpdate = false; group.add(m); cells.push({ m, min, max, box: geo.boundingBox }); };
   const split = (list, size) => { const by = new Map(); for (const p of list) { const k = Math.floor(p[0] / size) + ',' + Math.floor(p[2] / size); if (!by.has(k)) by.set(k, []); by.get(k).push(p); } return [...by.values()]; };
-  // [x, y, z, scale, turn, kind, sky, sun]; the shader wants kind out of the way, so meshes are made per kind.
+  // [x, y, z, scale, turn, kind, sky, sun]; the shader wants kind out of the way, so a clump's is negative.
   const nearP = [0, 1, 2].map((k) => palm(k, true)), farP = palm(1, false);
-  for (const cell of split(course.palms, 110)) {
-    for (let k = 0; k < 3; k++) { const l = cell.filter((p) => p[5] === k); if (!l.length) continue; add(instanced(nearP[k].trunk, l, 10), wood, 0, 100); add(instanced(nearP[k].leaves, l, 10), leaf, 0, 100); }
-    add(instanced(farP.trunk, cell, 10), wood, 100, 900); add(instanced(farP.leaves, cell, 10), leaf, 100, 900);
-  }
-  const f = new Float32Array(raw), all = []; for (let i = 0; i < f.length; i += 8) all.push(Array.from(f.subarray(i, i + 8)));
-  const [nc] = course.plants, shapes = [clump('broad', 7), clump('small', 7), clump('jungle', 6)];
-  for (const cell of split(all.slice(0, nc), 92)) shapes.forEach((s, k) => { const l = cell.filter((p) => p[5] === k); if (l.length) add(instanced(s, l, 3), leaf, 0, 95); });
-  const vn = vine(); for (const cell of split(all.slice(nc), 92)) add(instanced(vn, cell, 4), leaf, 0, 130);
+  split(course.palms, 110).forEach((cell, c) => { const near = nearP[c % 3]; add(instanced(near.trunk, cell, 10), wood, 0, 90); add(instanced(near.leaves, cell, 10), leaf, 0, 90); add(instanced(farP.leaves, cell, 10), leaf, 90, 900); });
+  const f = new Float32Array(raw), all = [], shape = clump('broad', 7); for (let i = 0; i < course.plants[0] * 8; i += 8) { const p = Array.from(f.subarray(i, i + 8)); p[5] = -p[5]; all.push(p); }
+  for (const cell of split(all, 92)) add(instanced(shape, cell, 3), leaf, 0, 90);
 
   // Lanterns
   const lamps = new THREE.InstancedMesh(new THREE.SphereGeometry(0.24, 12, 9), null, course.lamps.length), mt = new THREE.MeshBasicNodeMaterial({ fog: false });

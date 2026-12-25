@@ -64,7 +64,7 @@ export function createJetski(ctx) {
     Object.assign(race, { state: 'ready', clock: 0, i, dist: d, lat: 0, finish: null, rank: 2, count: 3, beep: 4, readyAt: now, msg: 0, barkAt: now - 4, stuck: 0, lost: 0, wrong: 0, gate: 1, meter: 0.25, bonus: 0, air: 0, ramp: false, half: false, goal: false, more: 1, max: false, hits: 0, greeted: false, shift: 0, noGas: 0, boostSaid: false, slalom: 0, sl: 0, result: null, shown: false, doneAt: 0, draft: 0, close: 0, closeHits: 0, cave: false, lastBoost: -9 });
     Object.assign(ai, { i, dist: d, finish: null, side: 0 }); while (race.gate < course.gates.length && course.gates[race.gate].d < d) race.gate++; while (race.sl < course.slalom.length && course.slalom[race.sl].i * course.step < d) race.sl++;
     for (const o of course.things) { o.x = o.hx; o.z = o.hz; o.vx = o.vz = 0; }
-    viewY = me.c.y; layout.fit.set(0, 0, 0); wake.reset(); spray.reset(); bills.reset(now); controls.release(); hud.results(null, now); hud.panel(''); exiting = false; if (O.auto && O.at !== null) race.state = 'race';
+    viewY = me.c.y; layout.fit.set(0, 0, 0); wake.reset(); spray.reset(); bills.reset(now, Math.max(0, d)); controls.release(); hud.results(null, now); hud.panel(''); exiting = false; if (O.auto && O.at !== null) race.state = 'race';
   }
   const bark = (text, force = false) => { if (!force && now - race.barkAt < 6) return; race.barkAt = now; hud.say(text, now); };
   const say = (a, b, color, s = 1.5) => { race.msg = now + s; hud.panel(a, b, { color }); };
@@ -110,7 +110,7 @@ export function createJetski(ctx) {
     const c = jane.c, p = me.c; advance(ai, c); if (race.state !== 'race' && race.state !== 'done') return idle; const i = ai.i, dx = p.x - c.x, dz = p.z - c.z, parked = race.state === 'done'; let side = 0; const room = Math.min(parked ? 3.2 : 2.2, Math.max(0, course.half[i] - 4));
     if (Math.hypot(dx, dz) < (parked ? 26 : 9)) side = (dx * course.rx(i) + dz * course.rz(i) > 0 ? -1 : 1) * room; ai.side += (side - ai.side) * Math.min(1, dt * 1.5);
     // She keeps it close: waits when ahead, digs in when far behind. A tidy lap beats her.
-    const gap = ai.dist - race.dist, r = pilot(c, course, ai, ai.side, 0.94); c.power = 0.95; if (gap < -60) c.power = 1.3; else if (gap < -22) c.power = 1.12; if (gap > 30) r.throttle *= 0.62; else if (gap > 12) r.throttle *= 0.86; if (ai.finish !== null) r.throttle = 0.3; return r;
+    const gap = ai.dist - race.dist, r = pilot(c, course, ai, ai.side, 0.94); c.power = 0.98; if (gap < -45) c.power = 1.4; else if (gap < -12) c.power = 1.18; if (gap > 30) r.throttle *= 0.62; else if (gap > 12) r.throttle *= 0.86; if (ai.finish !== null) r.throttle = 0.3; return r;
   }
   function knocked(v, lines) { if (race.state !== 'race') return; race.hits++; bills.knock(); race.meter = Math.max(0, race.meter - 0.1); haptic(0.3 + v * 0.08, 90); bark(pick(lines)); }
   const LINES = { buoy: ['Buoys are not bumpers!', 'Bonk!'], gate: ['Through the arch, not into it!'], ramp: ['Hit the ramp head on!'] };
@@ -153,7 +153,7 @@ export function createJetski(ctx) {
   const crafts = [me.c, jane.c];
   function place(dt, step = true) {
     const c = me.c; water.t = now; env.u.time.value = now; me.ski.place(c, water, dt, 0.35); jane.ski.place(jane.c, water, dt);
-    viewY += (-0.27 + (c.y + 0.27) * O.heave - viewY) * (step ? Math.min(1, dt * 16) : 1); holder.position.set(c.x, viewY, c.z); holder.rotation.y = c.yaw; holder.updateMatrixWorld(true);
+    if (step) viewY += c.vy * 0.9 * dt * O.heave; viewY += (-0.27 + (c.y + 0.27) * O.heave - viewY) * (step ? Math.min(1, dt * 12) : 1); holder.position.set(c.x, viewY, c.z); holder.rotation.y = c.yaw; holder.updateMatrixWorld(true);
     eye.set(0, eyeY, 0).applyMatrix4(holder.matrixWorld); if (active) ctx.camera.getWorldDirection(dir); else dir.set(-Math.sin(c.yaw), 0, -Math.cos(c.yaw)); const l = Math.hypot(dir.x, dir.z) || 1; dir.x /= l; dir.z /= l; if (f0.xr && l < 0.3) dir.set(-Math.sin(c.yaw), 0, -Math.cos(c.yaw));
     env.dome.position.copy(eye); land.update(eye); plants.update(eye); water.update(now, eye); props.update(now, eye, dir, water); if (janeSplat) { janeSplat.show(Math.hypot(jane.c.x - eye.x, jane.c.z - eye.z) < 170); janeSplat.update(); }
     if (step) { wake.update(dt, eye, crafts); spray.craft('p', dt, c, water, me.ski.light.value.y); spray.craft('j', dt, jane.c, water, jane.ski.light.value.y, 0.7); spray.update(dt, now); }

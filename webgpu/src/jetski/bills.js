@@ -108,6 +108,6 @@ export async function createBills({ env, course, water, width = 0.9, onPickup, o
     }
     mesh.count = m; mesh.visible = halo.visible = m > 0; gg.instanceCount = m; mesh.instanceMatrix.needsUpdate = lt.needsUpdate = gp.needsUpdate = true;
   }
-  function reset(t = 0) { Object.assign(st, { money: 0, combo: 0, best: 0, taken: 0, lead: 20, first: 0 }); for (const b of bills) { b.state = b.d < 95 ? 2 : 0; b.t = 0; } for (const g of flock) { want(g, t); g.x = W.x; g.y = W.y; g.z = W.z; g.vx = g.vy = g.vz = 0; } }
+  function reset(t = 0, from = 0) { Object.assign(st, { money: 0, combo: 0, best: 0, taken: 0, lead: from + 20, first: 0 }); for (const b of bills) { b.state = b.d < from ? 5 : b.d < from + 95 ? 2 : 0; b.t = 0; } for (const g of flock) { want(g, t); g.x = W.x; g.y = W.y; g.z = W.z; g.vx = g.vy = g.vz = 0; } }
   reset(); return { group, state: st, bills, flock, wild, update, reset, knock() { st.combo = Math.max(0, st.combo - 3); } };
 }

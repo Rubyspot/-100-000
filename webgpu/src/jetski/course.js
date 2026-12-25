@@ -40,7 +40,10 @@ export function createCourse(data, collision) {
   // The slalom: pass the yellow ones on their right, the pink ones on their left.
   const slalom = [];
   [13.55, 13.9, 14.25, 14.6, 14.95, 15.3].forEach((c, k) => { const s = k % 2 ? 1 : -1, i = at(c), b = buoy(i, s * 1.2, k % 2, -s); b.r = 0.8; b.m = 160; slalom.push(b); });
-  for (const b of slalom) for (let k = -26; k <= 26; k++) { const i = (b.i + k + n) % n, w = 0.5 + 0.5 * Math.cos(k / 26 * Math.PI); lat[i] += b.side * 2.6 * w; }
+  { // The line weaves through it, eased in and out of the racing line.
+    const E = 55, knots = slalom.map((b, k) => [b.i, (k % 2 ? 1.2 : -1.2) + b.side * 3.1]), first = knots[0], end = knots[knots.length - 1], ease = (t) => 0.5 - 0.5 * Math.cos(Math.PI * t);
+    for (let i = first[0] - E; i <= end[0] + E; i++) { const j = (i + n) % n; if (i < first[0]) lat[j] += (first[1] - lat[j]) * ease((i - first[0] + E) / E); else if (i > end[0]) lat[j] += (end[1] - lat[j]) * ease((end[0] + E - i) / E); else { let k = 0; while (k < knots.length - 2 && i > knots[k + 1][0]) k++; const [p, u] = knots[k], [q, v] = knots[k + 1]; lat[j] = u + (v - u) * ease((i - p) / (q - p)); } }
+  }
   const gates = [0, 5.35, 11.4, 16.05, 23.05].map((c, k) => { const i = at(c), w = half[i] - 1.6; return { i, d: i * step, x: x[i], z: z[i], yaw: Math.atan2(-tx[i], -tz[i]), half: w, start: k === 0 }; });
   for (const g of gates) for (let k = -30; k <= 30; k++) { const i = (g.i + k + n) % n, w = 0.5 + 0.5 * Math.cos(k / 30 * Math.PI), m = Math.max(0, g.half - 3.4), to = Math.max(-m, Math.min(m, lat[i])); lat[i] += (to - lat[i]) * Math.min(1, w * 1.6); }
   for (const g of gates) for (const s of [-1, 1]) things.push({ kind: 'gate', x: g.x + rx(g.i) * s * g.half, z: g.z + rz(g.i) * s * g.half, r: 1.05, m: Infinity, i: g.i });

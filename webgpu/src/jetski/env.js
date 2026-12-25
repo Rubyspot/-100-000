@@ -15,7 +15,9 @@ export const ASSETS = new URL('../../assets/jetski/', import.meta.url).href;
 export async function gunzip(name) {
   const res = await fetch(ASSETS + name);
   if (!res.ok) throw new Error(`${name}: ${res.status}`);
-  return new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  // Some hosts unpack .gz on the way: look before unpacking.
+  const raw = await res.arrayBuffer(), b = new Uint8Array(raw, 0, 2); if (b[0] !== 0x1f || b[1] !== 0x8b) return raw;
+  return new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
 }
 
 const loader = new THREE.TextureLoader();
@@ -85,7 +87,7 @@ export function createEnv({ sunDir, skyTexture, light }) {
     return vec4(tone(mix(c, hazeColor(d), low.mul(0.55)).add(u.hazeSun.mul(sunDisc))), 1);
   })();
   const dome = new THREE.Mesh(new THREE.SphereGeometry(3000, 48, 24), mat);
-  dome.frustumCulled = false; dome.renderOrder = -10;
+  dome.frustumCulled = false; dome.renderOrder = 6;
   // Light at a surface: baked sun and sky, light off the water, lanterns.
   const LAMP = vec3(1.0, 0.52, 0.20);
   const lit = Fn(([N, ao, sunVis, lamp]) => {
