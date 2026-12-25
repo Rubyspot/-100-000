@@ -29,6 +29,24 @@ class SurfGameTest {
     }
 
     @Test
+    fun noHandsStillCatchesAWave() {
+        val log = ArrayList<String>()
+        SurfGame.headless = true
+        SurfGame.headlessAutopilot = false
+        SurfGame.logger = { log.add(it) }
+        SurfGame.start()
+        var t = 0f
+        while (t < 40f && log.none { it.startsWith("caught") }) {
+            SurfGame.update(1f / 72f)
+            t += 1f / 72f
+        }
+        SurfGame.headlessAutopilot = true
+        println(log.joinToString("\n"))
+        assertTrue("assist turned on", log.contains("assist on"))
+        assertTrue("caught a wave without hands", log.any { it.startsWith("caught") })
+    }
+
+    @Test
     fun waveFaceIsSteepBeforeItBreaks() {
         Wave.reset()
         val w = Wave.spawn(0f, 0f, 70f)
