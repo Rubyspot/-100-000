@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!-- Every relative URL on this page is from the site's root (the old build's
+     modules it still uses find their files as on the root page). The
+     rebuild's own files are under webgpu/; src/director/ runs the parts. -->
+<base href="../">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>$100,000 musical experience · WebGPU</title>
+<style>
+  @font-face { font-family: Fredoka; font-weight: 600; src: url(./jetski/assets/fonts/fredoka-latin-600-normal.woff2) format("woff2"); font-display: swap; }
+  @font-face { font-family: Fredoka; font-weight: 700; src: url(./jetski/assets/fonts/fredoka-latin-700-normal.woff2) format("woff2"); font-display: swap; }
+  :root { --plum: #2a1030; --pink: #ff4fa3; --yellow: #ffd23f; --cream: #fff6e0; --muted: #e7c9dc; }
+  html, body { height: 100%; margin: 0; background: #241016; color: var(--cream);
+    font: 600 16px/1.45 Fredoka, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  canvas { display: block; position: fixed; inset: 0; width: 100%; height: 100%; }
+  #ui { position: fixed; inset: 0; display: flex; flex-wrap: wrap; gap: 22px; align-items: flex-start; padding: 16px max(16px, 6vw);
+    box-sizing: border-box; overflow-y: auto; background: #241016 url(./assets/start.jpg) center / cover no-repeat; }
+  #ui[hidden] { display: none; }
+  .card { background: rgba(42, 16, 48, .88); border: 5px solid var(--pink); border-radius: 28px;
+    box-shadow: 0 0 0 3px var(--plum), 8px 10px 0 var(--yellow);
+    padding: 26px 28px 24px; max-width: min(26rem, 92vw); width: 100%; box-sizing: border-box; }
+  h1 { margin: 0 0 22px; font-size: 3rem; line-height: 1; color: var(--yellow); text-shadow: 3px 3px 0 var(--pink); }
+  h1 span { display: block; margin-top: 8px; font-size: 1.45rem; line-height: 1.15; color: var(--cream); text-shadow: 2px 2px 0 var(--plum); }
+  button { font: inherit; font-weight: 700; border: 3px solid var(--plum); border-radius: 999px; padding: 14px 22px; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: default; }
+  #enterXr { background: var(--yellow); color: var(--plum); width: 100%; font-size: 1.25rem; }
+  #flat { background: transparent; color: var(--cream); border-color: var(--pink); width: 100%; margin-top: 10px; padding: 10px 18px; }
+  button:focus-visible { outline: 3px solid var(--cream); outline-offset: 2px; }
+  .status { font-variant-numeric: tabular-nums; color: var(--muted); margin: 14px 0 0; font-size: .92rem; }
+  .status:empty { display: none; }
+  .gpu { display: inline-block; margin-top: 10px; padding: 2px 10px; border-radius: 999px; font-size: .8rem;
+    background: var(--plum); border: 2px solid var(--pink); color: var(--cream); }
+  .gpu[hidden] { display: none; }
+  details { margin-top: 18px; font-size: .9rem; color: var(--muted); }
+  summary { cursor: pointer; color: var(--yellow); font-weight: 700; }
+  details a { color: var(--cream); }
+  #restart { position: fixed; right: 16px; bottom: 16px; background: var(--yellow); color: var(--plum); padding: 10px 18px; }
+  #restart[hidden] { display: none; }
+  #hud { position: fixed; left: 12px; bottom: 12px; font-size: .8rem; color: var(--muted);
+    background: rgba(42,16,48,.7); padding: 4px 10px; border-radius: 10px; pointer-events: none; }
+  #hud[hidden] { display: none; }
+  /* ?hud=1: frame rates of the last headset sessions (core/frame-log.js). */
+  #runs { flex: 1 1 26rem; max-width: min(46rem, 92vw); width: auto; overflow-x: auto; }
+  #runs[hidden] { display: none; }
+  #runs h2 { margin: 0 0 12px; font-size: 1.45rem; line-height: 1.15; color: var(--yellow); }
+  #runs table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  #runs th, #runs td { padding: 6px 18px 6px 0; text-align: left; vertical-align: top; white-space: nowrap; }
+  #runs tbody tr { border-top: 1px solid rgba(255, 79, 163, .45); }
+  #runs small { display: block; font-size: .8rem; color: var(--muted); }
+  #runs .late { color: var(--yellow); }
+  #runs p { margin: 14px 0 0; font-size: .9rem; color: var(--muted); }
+  #runs a, #runs b { display: inline-block; margin: 4px 14px 4px 0; color: var(--cream); }
+  #runs b { color: var(--yellow); }
+  @media (max-aspect-ratio: 4/5) {
+    #ui { justify-content: center; padding: 16px; }
+    .card { padding: 18px 20px; }
+    h1 { font-size: 2.3rem; margin-bottom: 16px; }
+  }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "./webgpu/vendor/three/three.webgpu.js",
+    "three/webgpu": "./webgpu/vendor/three/three.webgpu.js",
+    "three/tsl": "./webgpu/vendor/three/three.tsl.js",
+    "three/addons/": "./webgpu/vendor/three/addons/",
+    "@sparkjsdev/radix": "./webgpu/vendor/radix/radix.module.js"
+  }
+}
+</script>
+</head>
+<body>
+<div id="ui">
+  <div class="card">
+    <h1>$100,000<span>musical experience</span></h1>
+    <button id="enterXr" disabled>Enter</button>
+    <button id="flat" disabled>Play on this screen</button>
+    <p class="status" id="status">Loading…</p>
+    <span class="gpu" id="gpu" hidden></span>
+    <details>
+      <summary>Test pages</summary>
+      <p>Each part alone: <a href="./webgpu/src/opening/demo.html">opening</a> ·
+        <a href="./webgpu/shell.html">games and video</a> ·
+        <a href="./webgpu/water.html">water</a> ·
+        <a href="./webgpu/src/gull/test.html">seagull</a> ·
+        <a href="./webgpu/standin.html">the old opening on WebGPU</a>.
+        Skip ahead with <code>?from=room</code>, <code>video</code>, <code>jetski</code> or <code>surf</code>.</p>
+    </details>
+  </div>
+  <section class="card" id="runs" hidden></section>
+</div>
+<button id="restart" hidden>Start again</button>
+<div id="hud" hidden></div>
+<script>
+  // Show any startup error on the card instead of hanging on "Loading…".
+  function showError(msg) {
+    var el = document.getElementById('status');
+    if (el) { el.textContent = 'Error: ' + msg; el.style.color = '#ffd23f'; }
+  }
+  addEventListener('error', function (e) { if (e.message || e.error) showError(e.message || e.error.message); });
+  addEventListener('unhandledrejection', function (e) { showError((e.reason && e.reason.message) || String(e.reason)); });
+</script>
+<script type="module" src="./webgpu/src/director/index.js"></script>
+</body>
+</html>

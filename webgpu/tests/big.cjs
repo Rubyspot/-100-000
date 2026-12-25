@@ -1,0 +1,20 @@
+const { chromium } = require('playwright');
+(async () => {
+  const [,, q = ''] = process.argv;
+  const browser = await chromium.launch({ args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-angle=vulkan', '--ignore-gpu-blocklist'] });
+  const page = await browser.newPage({ viewport: { width: 480, height: 300 } });
+  let n = 0;
+  page.on('pageerror', (e) => { if (n++ < 3) console.log('[pageerror]', e.stack.slice(0, 600)); });
+  page.on('console', (m) => { const t = m.text(); if (m.type() === 'error' || /crispy\] backend/.test(t)) console.log('[console]', m.type(), t.slice(0, 300)); });
+  const t0 = Date.now();
+  await page.goto('http://localhost:8124/webgpu/' + q);
+  await page.waitForFunction(() => !document.getElementById('enter').disabled, null, { timeout: 400000 });
+  console.log('loaded in', ((Date.now() - t0) / 1000).toFixed(0), 's;', await page.textContent('#status'));
+  console.log(await page.evaluate(() => { const w = window.crispy.world; return `room ${w.roomCount} jane ${w.janeCount}`; }));
+  await page.evaluate(() => document.getElementById('enter').click());
+  await page.waitForFunction(() => document.getElementById('hud').textContent.length > 0, null, { timeout: 400000 });
+  console.log('hud:', await page.textContent('#hud'));
+  await page.evaluate(() => window.crispy.renderer.setAnimationLoop(null));
+  await page.screenshot({ path: '/tmp/t/big.png', timeout: 120000 });
+  await browser.close();
+})().catch((e) => { console.log('FAIL', e.message.split('\n')[0]); process.exit(1); });
