@@ -18,8 +18,12 @@
 // to a point, move it along a per-splat random path, fade it, and do the
 // reverse for the incoming splats. Nothing is re-uploaded, so it costs one
 // generator pass per frame while the effect runs and nothing after.
+//
+// In every pose she also breathes, dances to the song, turns to the player and
+// so on (alive.js), in the same modifier.
 import * as THREE from 'three';
 import { SplatMesh, dyno } from '@sparkjsdev/spark';
+import { createAlive, aliveGlsl, SHAPES } from './alive.js';
 
 // Measured on the files (see jane-splat/main.js): scan height feet to head,
 // feet height, and the body's vertical axis, all in scan units (y down).
@@ -34,15 +38,16 @@ import { SplatMesh, dyno } from '@sparkjsdev/spark';
 // and shirt are the same size in both), so it has its height too. yoga and
 // jetski aren't here: drop each in as assets/jane/<name>-150k.sog
 // (tools/jane-pose.sh makes it from his .ply and prints the four numbers to
-// put here; until then they borrow surf's).
+// put here; until then they borrow surf's). A new pose moves only a little
+// until it has an entry of its own in alive.js (SHAPES).
 const UNMEASURED = { height: 1.634, feetY: -0.065, cx: -0.003, cz: -0.19, aa: true };
 export const JANE_SCANS = {
-  yoga: { url: './assets/jane/yoga-150k.sog', ...UNMEASURED },
-  surf: { url: './assets/jane/surf-150k.sog', height: 1.634, feetY: -0.065, cx: -0.003, cz: -0.19, aa: true },
-  new: { url: './assets/jane/new-150k.sog', height: 1.634, feetY: -0.07, cx: -0.092, cz: -0.147, aa: true },
-  sing: { url: './assets/jane/sing-150k.sog', height: 1.80, feetY: -0.065, cx: -0.098, cz: -0.193, aa: true },
-  heart: { url: './assets/jane/heart-150k.sog', height: 1.80, feetY: -0.066, cx: -0.105, cz: -0.188, aa: true },
-  jetski: { url: './assets/jane/jetski-150k.sog', ...UNMEASURED },
+  yoga: { url: './assets/jane/yoga-150k.sog', shape: 'other', ...UNMEASURED },
+  surf: { url: './assets/jane/surf-150k.sog', shape: 'surf', height: 1.634, feetY: -0.065, cx: -0.003, cz: -0.19, aa: true },
+  new: { url: './assets/jane/new-150k.sog', shape: 'new', height: 1.634, feetY: -0.07, cx: -0.092, cz: -0.147, aa: true },
+  sing: { url: './assets/jane/sing-150k.sog', shape: 'sing', height: 1.80, feetY: -0.065, cx: -0.098, cz: -0.193, aa: true },
+  heart: { url: './assets/jane/heart-150k.sog', shape: 'heart', height: 1.80, feetY: -0.066, cx: -0.105, cz: -0.188, aa: true },
+  jetski: { url: './assets/jane/jetski-150k.sog', shape: 'other', ...UNMEASURED },
 };
 
 const FORM_SEC = 2.2;   // forming out of particles
@@ -57,10 +62,11 @@ const AA_BLUR = 0.1, CLASSIC_BLUR = 0.3;
 const smooth = (x) => { const u = Math.min(1, Math.max(0, x)); return u * u * (3 - 2 * u); };
 const wave = (u) => WAVE_START + (WAVE_END - WAVE_START) * smooth(u);
 
-function particleModifier(scan, unit, form, gone, sparks) {
+// alive: the uniforms of alive.js, or null for a still scan.
+function particleModifier(scan, unit, form, gone, sparks, alive) {
   const f = (x) => x.toFixed(5);
   const fx = new dyno.Dyno({
-    inTypes: { gsplat: dyno.Gsplat, form: 'float', gone: 'float' },
+    inTypes: { gsplat: dyno.Gsplat, form: 'float', gone: 'float', ...(alive ? { moveA: 'vec4', moveB: 'vec4', moveC: 'vec4' } : {}) },
     outTypes: { gsplat: dyno.Gsplat },
     globals: () => [dyno.unindent(/* glsl */`
       // Integer hash (pcg3d): stable per-splat randoms without sin() precision trouble on mobile GPUs.
@@ -83,6 +89,10 @@ function particleModifier(scan, unit, form, gone, sparks) {
       float sf = clamp((${inputs.form} - th) / ${f(LIFE)}, 0.0, 1.0); // 1 = in place
       float sg = clamp((${inputs.gone} - th) / ${f(LIFE)}, 0.0, 1.0); // 1 = blown away
       float k = max(1.0 - sf, sg);  // 0 = in place, 1 = far out in the swirl
+      ${alive ? `vec4 turn = vec4(0.0, 0.0, 0.0, 1.0);
+      ${aliveGlsl(SHAPES[scan.shape] || SHAPES.other, scan, { a: inputs.moveA, b: inputs.moveB, c: inputs.moveC })}
+      ${outputs.gsplat}.center = c;
+      ${outputs.gsplat}.quaternion = normalize(quatQuat(turn, ${inputs.gsplat}.quaternion));` : ''}
       // Only some splats fly as sparks (all of them would be a dense cloud);
       // the rest shrink and fade out on the first stretch of the path.
       bool isSpark = fract(r.x * 97.31 + r.z * 41.17) < ${f(sparks)};
@@ -111,7 +121,7 @@ function particleModifier(scan, unit, form, gone, sparks) {
     `),
   });
   return dyno.dynoBlock({ gsplat: dyno.Gsplat }, { gsplat: dyno.Gsplat }, ({ gsplat }) => ({
-    gsplat: fx.apply({ gsplat, form, gone }).gsplat,
+    gsplat: fx.apply({ gsplat, form, gone, ...(alive ? { moveA: alive.a, moveB: alive.b, moveC: alive.c } : {}) }).gsplat,
   }));
 }
 
@@ -122,17 +132,19 @@ function particleModifier(scan, unit, form, gone, sparks) {
 // the next; morph: seconds a change takes. onLastPose: called once each time
 // the chain gets to its last pose (as the change into it starts, or at once
 // when no pose is left to go to). onMorph: called as each change (or forming
-// out of particles) starts, for its sound.
+// out of particles) starts, for its sound. onPose: called with a pose's name
+// (SHAPES in alive.js) once she stands in it. alive: false keeps her still.
 export function createSplatJane({
   parent, spot, faceTo, spark, height = 1.75, sparks = SPARKS, hold = HOLD_SEC, morph = MORPH_SEC,
   scans = [JANE_SCANS.surf, JANE_SCANS.new, JANE_SCANS.sing], chainEnd = scans.length - 1,
-  onLastPose = null, onMorph = null,
+  onLastPose = null, onMorph = null, onPose = null, alive = true,
 }) {
   const lag = morph * 0.2; // the incoming scan's wave trails the outgoing one's
   const root = new THREE.Group();
   root.position.set(spot.x, 0, spot.z);
   root.rotation.y = Math.atan2(faceTo.x - spot.x, faceTo.z - spot.z);
   parent.add(root);
+  const life = alive ? createAlive() : null;
 
   const poses = scans.map((scan) => {
     const k = height / scan.height;
@@ -144,7 +156,7 @@ export function createSplatJane({
     mesh.visible = false;
     const form = dyno.dynoFloat(WAVE_END);
     const gone = dyno.dynoFloat(WAVE_START);
-    mesh.objectModifier = particleModifier(scan, 1 / k, form, gone, Math.min(1, Math.max(0, sparks)));
+    mesh.objectModifier = particleModifier(scan, 1 / k, form, gone, Math.min(1, Math.max(0, sparks)), life && life.uniforms);
     mesh.updateGenerator();
     root.add(mesh);
     // state: loading | ready | failed (no file: the pose is skipped)
@@ -164,7 +176,8 @@ export function createSplatJane({
   })();
 
   // mode: hidden | forming | hold | morph | still
-  const st = { mode: 'hidden', t0: 0, now: 0, current: 0, next: -1, chain: false, want: null, ended: false };
+  const st = { mode: 'hidden', t0: 0, now: 0, current: 0, next: -1, chain: false, want: null, ended: false, phase: 0 };
+  const stands = (i) => { if (onPose) onPose(scans[i].shape); };
   // The chain is at its last pose: say so, once.
   const atEnd = () => {
     if (!st.chain || st.ended) return;
@@ -218,6 +231,7 @@ export function createSplatJane({
       st.t0 = st.now;
       setFilter();
       if (w.form && onMorph) onMorph();
+      if (!w.form) stands(k);
       if (st.next < 0) atEnd();
     };
     show();
@@ -244,10 +258,22 @@ export function createSplatJane({
     setFilter();
   }
 
-  function update(t) {
+  // scene: who and what she moves with (alive.js update): { eyes, look, beat:
+  // { phase, level }, talking }. With a beat, a change of pose waits for the
+  // next one (two seconds at most), so that she changes in time with the song.
+  function update(t, scene = {}) {
+    const dt = Math.min(0.1, Math.max(0, t - st.now));
     st.now = t;
     const a = poses[st.current];
     const e = t - st.t0;
+    const onBeat = st.mode !== 'hold' || !scene.beat || scene.beat.level < 0.1 || e >= hold + 2
+      || Math.floor(scene.beat.phase / 2) !== Math.floor(st.phase / 2);
+    st.phase = scene.beat ? scene.beat.phase : 0;
+    if (life && st.mode !== 'hidden') {
+      const lead = st.mode === 'morph' && e > morph * 0.6 ? poses[st.next] : a;
+      const moved = life.update(t, dt, root, SHAPES[lead.scan.shape] || SHAPES.other, scene);
+      if (moved) for (const p of poses) if (p.mesh.visible) p.mesh.updateVersion();
+    }
     if (st.mode === 'forming') {
       a.form.value = wave(e / FORM_SEC);
       a.mesh.updateVersion();
@@ -255,9 +281,10 @@ export function createSplatJane({
         st.next = nextOf(st.current);
         st.mode = st.next >= 0 ? 'hold' : 'still';
         st.t0 = t;
+        stands(st.current);
         if (st.next < 0) atEnd();
       }
-    } else if (st.mode === 'hold' && e >= hold) {
+    } else if (st.mode === 'hold' && e >= hold && onBeat) {
       // The next pose's file turned out to be missing: on to the one after.
       if (st.next >= 0 && poses[st.next].state === 'failed') st.next = nextOf(st.current);
       if (st.next < 0) { st.mode = 'still'; atEnd(); }
@@ -283,6 +310,7 @@ export function createSplatJane({
         st.mode = st.next >= 0 ? 'hold' : 'still';
         st.t0 = t;
         setFilter();
+        stands(st.current);
         if (st.next < 0) atEnd();
       }
     }
@@ -291,11 +319,17 @@ export function createSplatJane({
   // World position of her feet, for the caption and the conversation.
   const position = () => root.getWorldPosition(new THREE.Vector3());
 
+  // The pose she is in: its name, and a point of it (metres from her axis on
+  // the floor: her left, up, front) in the world, e.g. her hand-heart.
+  const poseName = () => scans[st.current].shape;
+  const point = (x, y, z) => root.localToWorld(new THREE.Vector3(x, y, z).multiplyScalar(height / 1.75));
+
   // Test hook: freeze the effect. what = 'form' (scan i forming) or 'morph'
   // (scan i into scan i + 1), u = 0..1 through it.
   function freeze(what, u, i = 0) {
     st.want = null;
     st.mode = 'frozen';
+    st.current = i;
     poses.forEach((p) => set(p, { visible: false }));
     const a = poses[i], b = poses[i + 1];
     if (what === 'form' || !b) {
@@ -309,7 +343,11 @@ export function createSplatJane({
   }
 
   return {
-    root, ready, firstReady, appear, chain, hide, update, position, freeze,
+    root, ready, firstReady, appear, chain, hide, update, position, freeze, point, life,
+    // What a line asks of her body (alive.js gesture), and a glance somewhere.
+    gesture(name) { life?.gesture(name, st.now); },
+    lookAt(at, seconds) { life?.lookAt(at, st.now, seconds); },
+    get pose() { return poseName(); },
     get mode() { return st.mode; },
     get current() { return st.current; },
     get states() { return poses.map((p) => p.state); },

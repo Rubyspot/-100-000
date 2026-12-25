@@ -97,7 +97,7 @@ by default because it costs frame rate with splats, but the race's edges are smo
 [jetski/README.md](jetski/README.md)), `?test` (the start card shows a test report after each headset session, with a
 Copy button: fps, late frames and worst frame for each part, the timeline, room features granted, video copy,
 errors; `quest-log.js`), `?rain=120.1,132.1` (when the money rains, in seconds of the video; 0 turns it off),
-`?ambience=0` (no surf, shimmer, whoosh, sparkle, paper or cash sounds), `?sense=0` (don't ask the headset for
+`?ambience=0` (no surf, shimmer, whoosh, sparkle, paper or cash sounds), `?alive=0` (Jane stands as still as her scans), `?sense=0` (don't ask the headset for
 the room's planes and mesh), `?occlusion=0` (no depth sensing).
 
 Dec 23 2026, after the contest ("wow" plan, items 0 to 3):
@@ -113,6 +113,18 @@ Dec 23 2026, after the contest ("wow" plan, items 0 to 3):
   Jane's room, "Seagulls Love Too" muffled in the real room and opening up as the player flies through, a bell
   shimmer as the portal opens, a whoosh through it, a sparkle with each of Jane's changes, paper flutter on the
   bill.
+
+Dec 25 2026 (items 4 to 9):
+- Jane feels alive (`jane/alive.js`, on the GPU with the particle effect): she breathes, shifts her weight, dances to
+  the song that plays (`rhythm.js`: 120 and 75 beats a minute, measured on the two files), turns her head, then her
+  shoulders, to the player, and steps round when they walk past her side. She glances at the gull as it comes in with
+  the bill and at the button she talks about, takes one big audible breath with "take one big breath with me", wiggles
+  her shaka when she gets to the surf pose, and changes pose on a beat. `?alive=0` keeps her still.
+- Hearts (`jane/hearts.js`): from her hand-heart to the player when she gets into the heart pose, and one now and then;
+  a fingertip pops them.
+- The way to $100,000 (`wallet.js`): what was caught in the money rain, the best race and the best surf session of this
+  visit, added up. Jane reads it out after the video and after each ride (`jane/persona.js`), says when a ride was this
+  device's best yet, and when the total passes $100,000 it rains money in her room.
 
 Run locally: `python3 -m http.server` in this folder, open http://localhost:8000.
 
@@ -203,7 +215,8 @@ Other options: `?speed=0.3` sets the flight speed in m/s (constant), `?fly=2.4` 
 
 `window.sceneApi` exposes the scene to other modules (the Jane avatar):
 `scene`, `renderer`, `camera`, `rig` (camera parent; the flight moves it),
-`anchor`, `listener`, `showPlayBall(on, at)` (`at`: a world position, or its
+`anchor`, `listener`, `wallet` (what the guest has caught in this visit), `celebrate()` (it rains money in the
+room), `janeGesture(name)` (what a line asks of her body), `showPlayBall(on, at)` (`at`: a world position, or its
 usual spot; without `at`, before the video it waits for Jane's last pose),
 `buttonSpot(offset)` (the buttons' spot in world space, `offset` metres to its
 right, negative to its left: `{ position, eyes, gap }`, where `eyes` is the point

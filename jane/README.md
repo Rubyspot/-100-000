@@ -11,7 +11,10 @@ implement `setMouth`, `setMood`, `gesture`, `setListening` and `lookAt`.
 | File | What |
 | --- | --- |
 | `jane.js` | Flow (listens to `scene:arrived`, `scene:video-start`, `scene:video-end`, `scene:jetski-end` from `main.js`), live conversation, scripted fallback, lip flap |
-| `persona.js` | Her identity: base prompt, per-phase prompts, first lines, tool list, scripted lines, her lines after the race |
+| `persona.js` | Her identity: base prompt, per-phase prompts, first lines, tool list, scripted lines, her lines after the video and the race, with the guest's score |
+| `splat-jane.js` | Her splat scans, standing in the room, and the particle change from one to the next |
+| `alive.js` | What makes the scans live: breath, weight, dance on the beat, head and shoulders to the player, gestures |
+| `hearts.js` | The hearts from her hand-heart |
 | `avatar.js` | Placeholder figure with mouth, blinks, eye contact, moods and gestures |
 | `ui.js` | Caption panel over her head and the toy jetski that starts the race (touch it, pinch or pull the trigger while pointing at it, or click it in the preview); it stands still, turning slowly in place |
 | `config.js` | `AGENT_ID` and placement |
