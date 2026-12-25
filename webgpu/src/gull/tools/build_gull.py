@@ -752,7 +752,7 @@ def azimuth(d):
 def fold_pose(k=1.0, breathe=0.0):
     """Wings folded along the body (k=1), primaries crossing over the tail.
     Each feather is turned back to lie along the folded arm."""
-    s_up, s_fo, s_ha = 58 * k, -118 * k, 141 * k
+    s_up, s_fo, s_ha = 75 * k, -147 * k, 151 * k   # wrists in at the breast
     p = {}
     p['upperarm_L'] = wing(-8 * k, s_up, float(os.environ.get('TW', 30)) * k, bone_dir('upperarm_L'))
     p['_scale'] = {'covU_L': 1 - 0.12 * k, 'covF_L': 1 - 0.40 * k, 'covH_L': 1 - 0.70 * k}
@@ -784,6 +784,26 @@ def perch(u):
     return mirror_pose(p)
 
 
+def takeoff(u):
+    """Leaving a perch: crouch, legs push, wings open high, first deep beat
+    with the legs trailing (0.36 s)."""
+    T1 = 0.35
+    if u < T1:
+        w = blend_pose(fold_pose(1.0), flap_pose(0.0, top=62, bot=-45), ease(u / T1))
+    else:
+        w = flap_pose((u - T1) / (1 - T1) * 0.55, top=62, bot=-45, fold=0.6, bob=0.0)
+    crouch = math.sin(math.pi * min(u / 0.32, 1))
+    push = ease((u - 0.22) / 0.2)
+    trail = ease((u - 0.45) / 0.5)
+    w['thigh_L'] = Rx(8 + 22 * crouch + 60 * trail)
+    w['tarsus_L'] = Rx(-30 * crouch * (1 - push) + 8 * trail)
+    w['foot_L'] = Rx(80 * trail)
+    w['root'] = Rx(-8 + 14 * push - 10 * trail)
+    w['_loc'] = {'root': [0, -0.018 * crouch * (1 - push) + 0.006 * push * (1 - trail), 0]}
+    tail_fan(w, 12 * push, pitch=-10 * push)
+    return mirror_pose(w)
+
+
 def tuck(u):
     t = ease(u)
     w = blend_pose(glide_pose(0), fold_pose(0.55), t)
@@ -803,6 +823,7 @@ make_action('call', 60, 60, call, False)
 make_action('look', 120, 30, look, True)
 make_action('perch', 120, 30, perch, True)
 make_action('tuck', 18, 60, tuck, False)
+make_action('takeoff', 22, 60, takeoff, False)
 
 arm.animation_data.action = None
 for pb in arm.pose.bones:

@@ -18,7 +18,7 @@
 // something. Any clip can also be played by hand: gull.play(name).
 //
 // Clips (gull.clips[name] = { duration, loop, hit? }):
-//   body: fly, carry, hover, glide, flare, tuck, perch
+//   body: fly, carry, hover, glide, flare, tuck, perch, takeoff
 //   head (neck, head and jaw only, layered over the body): look (default),
 //   reach (neck out, beak open, holds), snap (beak shuts at clips.snap.hit
 //   seconds), call (head up, used by say()).
@@ -34,12 +34,13 @@
 // say('call'|'laugh'|'chatter'); returns the duration. The beak moves with
 // the voice. Wing beats sound by themselves, timed to the clips.
 // gull.feet: offset from the origin to the soles in the perch pose.
+// gull.reset(): start over. 'takeoff' (0.37 s) leaves a perch, then flies on.
 // gull.materials: [body, feathers] (MeshStandardMaterial).
 import * as THREE from 'three/webgpu';
 import { gltfLoader } from '../core/loaders.js';
 
 const ASSETS = new URL('../../assets/gull/', import.meta.url);
-const BODY_CLIPS = ['fly', 'carry', 'hover', 'glide', 'flare', 'tuck', 'perch'];
+const BODY_CLIPS = ['fly', 'carry', 'hover', 'glide', 'flare', 'tuck', 'perch', 'takeoff'];
 const HEAD_CLIPS = ['look', 'reach', 'snap', 'call'];
 const VOICES = {
   catch: ['catch_1'], catch2: ['catch_2'],
@@ -61,7 +62,7 @@ export function makeGull(ctx = {}, options = {}) {
     object, beakTip, materials: [], clips: {}, feet: new THREE.Vector3(0, -0.12, 0),
     ready: null, auto: true, carrying: false, volume: options.volume ?? 1,
     get beak() { return beakParam; }, set beak(v) { beakParam = THREE.MathUtils.clamp(v, 0, 1); },
-    play, update, steer, lookAt, beakClick, say, hold, release, dispose,
+    play, update, steer, lookAt, beakClick, say, hold, release, reset, dispose,
     start() {}, stop() { stopAudio(); },
     get state() { return bodyName; },
   };
@@ -386,6 +387,22 @@ export function makeGull(ctx = {}, options = {}) {
     gaze(dt);
     jaw(dt);
     flaps();
+  }
+
+  // Start over (e.g. the opening plays again): the next steer() and gaze take
+  // their directions at once, back to gliding, silent, beak shut, empty-beaked.
+  function reset() {
+    if (!mixer) return;
+    stopAudio();
+    if (held) release();
+    mixer.stopAllAction();
+    bodyAction = headAction = null; bodyName = headName = null;
+    steerInit = false; gazeInit = false; bank = 0; prevVel.set(0, 0, 0);
+    voiceJaw = null; clickT = -1; beakParam = 0; lookTarget = null;
+    oneShotUntil = 0; lastSwitch = -10; gull.auto = true; lastPhase = 0;
+    for (const n of Object.keys(rest)) bones[n].quaternion.copy(rest[n]);
+    play('glide', { fade: 0 });
+    play('look', { fade: 0 });
   }
 
   function hold(obj, { keepWorld = false } = {}) {
