@@ -288,9 +288,11 @@ export function createOpening(ctx) {
     // Off toward the player and up.
     _b.subVectors(_a, from).setY(0).normalize().multiplyScalar(0.8 + 0.25 * far); _b.y = 1.15;
     // A note swings across its length: slantwise to the player, so that both
-    // the swing and its face show.
-    s.swing = Math.atan2(player.forward.x, -player.forward.z) + (Math.random() < 0.5 ? 1 : -1) * (0.75 + 0.25 * Math.random());
-    bill.swing(s.swing, _c.subVectors(player.eye, column));
+    // the swing and its face show. Its top edge is the far one, so it comes
+    // down the right way up for the player.
+    const slant = 0.75 + 0.25 * Math.random();
+    s.swing = Math.atan2(player.forward.x, -player.forward.z) + (Math.random() < 0.5 ? slant + Math.PI : -slant);
+    bill.swing(s.swing, _c.subVectors(player.eye, column), player.eye.y);
     bill.launch({ to: _a, seconds: clamp(0.75 + far / 2.6, 1.15, 2.0), speed: _b, column, lowest: s.lowest, side: Math.random() < 0.5 ? 1 : -1 });
     portal.kick(s.t);
     sounds.play('gust', { at: from, gain: 0.6 });

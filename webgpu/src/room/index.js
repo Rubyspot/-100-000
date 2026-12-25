@@ -139,13 +139,9 @@ export function createRoom(ctx) {
     if (u.hostname === 'raw.githack.com') u.hostname = 'raw.githubusercontent.com';
     return u.href;
   })();
-  const room = {
-    root, scanGroup,
-    onLastPose: null,  // Jane changes into her last pose
-    onMorph: null,     // each change of pose (a sparkle sound, say)
-    progress: 0,
-  };
   let world = null;
+  let room = null; // the module object, made below (the loader's callbacks may come first)
+  let progress = 0;
   let arrived = false;
   const worldReady = createSplatWorld({
     renderer, assetBase,
@@ -160,9 +156,9 @@ export function createRoom(ctx) {
     sparks: num('sparks', 0.35),
     hold: Math.max(0.5, num('hold', 3)),
     morph: Math.max(0.5, num('morph', 2)),
-    onLastPose: () => { if (arrived) room.onLastPose?.(); },
-    onMorph: () => room.onMorph?.(),
-    onProgress: (f) => { room.progress = f; },
+    onLastPose: () => { if (arrived) room?.onLastPose?.(); },
+    onMorph: () => room?.onMorph?.(),
+    onProgress: (f) => { progress = f; },
   }).then((w) => {
     world = w;
     w.splats.visible = false;
@@ -178,7 +174,12 @@ export function createRoom(ctx) {
     if (world) world.splats.visible = on;
   }
 
-  return Object.assign(room, {
+  // One object literal: its getters must stay getters.
+  room = {
+    root, scanGroup,
+    onLastPose: null,  // Jane changes into her last pose
+    onMorph: null,     // each change of pose (a sparkle sound, say)
+    get progress() { return progress; }, // 0..1, loading the splats
     // The room and Jane's first pose in, the outside picture, shaders made.
     ready: Promise.all([worldReady, outsideReady]).then(async () => {
       const was = root.visible;
@@ -248,5 +249,6 @@ export function createRoom(ctx) {
       sky.material.map?.dispose();
       sky.material.dispose();
     },
-  });
+  };
+  return room;
 }
