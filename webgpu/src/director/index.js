@@ -1,0 +1,259 @@
+// The rebuilt experience (webgpu/index.html): one page, one renderer and one
+// XR session, the parts in order (contract: project memory
+// webgpu-shell-contract):
+//
+//   1. the mixed reality opening: scan, sparking portal, the bill to catch,
+//      the gull takes it, the flight through the portal   (src/opening/)
+//   2. Jane's room behind the portal, splat Jane in her poses (src/room/), her
+//      lines and the video button                          (host.js)
+//   3. the 180 video, no money rain                        (src/video/)
+//   4. back with Jane: the jetski race or the surf game     (src/jetski/, src/surf/)
+//      and back to her after each, with the video too
+//
+// Test options: ?from=room|video|jetski|surf skips ahead; ?wall=0 (no wall
+// for the portal); ?music=0..1; ?hud=1; ?gpu=webgpu|webgl and the other
+// shell options (src/options.js); the room's splat options (src/room/).
+import * as THREE from 'three/webgpu';
+import { createShell } from '../core/shell.js';
+import { readOptions } from '../options.js';
+import { createOpening } from '../opening/index.js';
+import { createRoom } from '../room/index.js';
+import { createVideo } from '../video/index.js';
+import { createJetski } from '../jetski/index.js';
+import { createSurf, SURF_FEATURES } from '../surf/index.js';
+import { createHost } from './host.js';
+import { createHands } from '../../../hands.js';
+
+const params = new URLSearchParams(location.search);
+const $ = (id) => document.getElementById(id);
+const status = (t) => { $('status').textContent = t; };
+const ACES = { toneMapping: THREE.ACESFilmicToneMapping, exposure: 0.95 };
+const FROM = ['room', 'video', 'jetski', 'surf'].includes(params.get('from')) ? params.get('from') : null;
+
+const shell = await createShell({ params, options: readOptions(params) });
+const { renderer, scene, rig, camera, platform } = shell;
+const gpu = `${shell.isWebGPU ? 'WebGPU' : 'WebGL2'} · ${shell.pick.why}`;
+$('gpu').textContent = gpu;
+$('gpu').hidden = false;
+
+// The gull and the opening's paper are lit; the splats and the video are not.
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8a7a66, 2.2));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+sun.position.set(1, 3, 2);
+scene.add(sun);
+
+// Drawn hands in the shell's scene (the games bring their own).
+const hands = createHands({ parent: rig });
+hands.visible = false;
+
+// ---------- the parts ----------
+const flow = { phase: 'start', entered: false, placed: false, skipped: false, skipAt: 0, home: new THREE.Vector3(), flatHome: null, game: null };
+let opening = null, room = null, host = null;
+
+shell
+  .register('opening', (c) => createOpening({
+    ...c,
+    options: { wall: params.get('wall') !== '0' },
+    onPortal: ({ entry }) => {
+      flow.placed = true;
+      room.place(entry);
+      room.setMasked(true);
+      shell.run('room');
+    },
+    onEnter: () => {
+      room.setMasked(false);
+      flow.entered = true;
+      music.play('intro');
+    },
+    onDone: () => arrived(),
+  }))
+  .register('room', createRoom)
+  .register('video', createVideo)
+  .register('jetski', createJetski)
+  .register('surf', (c) => Object.assign(createSurf(c), { features: SURF_FEATURES }), ACES);
+
+// The player stands in Jane's room: she greets them.
+async function arrived() {
+  // Stopped once its own update is over (this runs inside it).
+  queueMicrotask(() => shell.halt('opening'));
+  // Skipped: the portal was never shown, so the room goes up now.
+  if (!flow.placed) { flow.placed = true; room.place(opening.entry); }
+  room.setMasked(false);
+  await shell.run('room');
+  flow.phase = 'room';
+  flow.home.copy(rig.position);
+  flow.flatHome = renderer.xr.isPresenting ? null : { position: camera.position.clone(), quaternion: camera.quaternion.clone() };
+  if (!flow.entered) { flow.entered = true; room.setMasked(false); music.play('intro'); }
+  room.arrive();
+  host.welcome(new THREE.Vector3().setFromMatrixPosition(shell.frame.head.matrixWorld));
+  if (FROM && FROM !== 'room' && !flow.skipped) {
+    flow.skipped = true;
+    choose(FROM);
+  }
+}
+
+// A button pressed in the room.
+async function choose(id) {
+  host.hide();
+  if (id === 'video') {
+    music.stop();
+    room.hide();
+    flow.phase = 'video';
+    shell.halt('video');
+    const { forward } = room.arrival;
+    const facing = new THREE.Quaternion().setFromAxisAngle(THREE.Object3D.DEFAULT_UP, Math.atan2(-forward.x, -forward.z));
+    await shell.goTo('video', { head: shell.frame.head, facing });
+    return;
+  }
+  music.stop(true);
+  flow.phase = id;
+  flow.game = id;
+  status(`Loading the ${id === 'jetski' ? 'jetski race' : 'surf game'}…`);
+  await shell.goTo(id, {});
+}
+
+// Back from the video or a game.
+shell.onExit = (id, result) => {
+  console.info('[director] back from', id, result);
+  if (flow.phase === 'start') return;
+  if (id === 'video') {
+    room.show();
+    room.afterVideo();
+    flow.phase = 'room';
+    music.play('between');
+    host.afterVideo();
+    return;
+  }
+  if (id === 'jetski' || id === 'surf') {
+    // The shell put the rig back at the scene's origin: stand where the
+    // flight left the player again.
+    rig.position.copy(flow.home);
+    if (flow.flatHome) { camera.position.copy(flow.flatHome.position); camera.quaternion.copy(flow.flatHome.quaternion); }
+    room.show();
+    flow.phase = 'room';
+    music.play('between');
+    host.back(id, result);
+  }
+};
+
+// ---------- music: "Seagulls Love Too" before the video, "On My Own" after ----------
+const MUSIC = Math.min(1, Math.max(0, +(params.get('music') ?? 0.55) || 0));
+const songs = {
+  intro: { el: new Audio(new URL('../../../jetski/audio/seagulls-love-too.mp3', import.meta.url).href), level: 1, target: 0, now: 0 },
+  between: { el: new Audio(new URL('../../../jetski/audio/on-my-own.mp3', import.meta.url).href), level: 0.5, target: 0, now: 0 },
+};
+for (const s of Object.values(songs)) { s.el.loop = true; s.el.preload = 'auto'; s.el.volume = 0; }
+const music = {
+  unlock() {
+    if (!MUSIC) return;
+    for (const s of Object.values(songs)) {
+      const p = s.el.play();
+      if (p) p.then(() => { if (!s.target) s.el.pause(); }).catch(() => {});
+    }
+  },
+  play(name) {
+    if (!MUSIC) return;
+    for (const [k, s] of Object.entries(songs)) s.target = k === name ? MUSIC * s.level : 0;
+    const s = songs[name];
+    if (s.el.paused) s.el.play().catch((err) => console.warn('Music did not start:', err.message || err));
+  },
+  stop(now = false) {
+    for (const s of Object.values(songs)) {
+      s.target = 0;
+      if (now) { s.now = 0; s.el.volume = 0; s.el.pause(); }
+    }
+  },
+  update(dt) {
+    for (const s of Object.values(songs)) {
+      const want = s.target * (host?.talking ? 0.45 : 1);
+      s.now += (want - s.now) * Math.min(1, dt * (want < s.now ? 6 : 2));
+      s.el.volume = Math.min(1, Math.max(0, s.now));
+      if (!s.target && s.now < 0.005 && !s.el.paused) s.el.pause();
+    }
+  },
+};
+
+// ---------- each frame ----------
+shell.onFrame = (f) => {
+  music.update(f.dt);
+  if (flow.skipAt && f.time > flow.skipAt) { flow.skipAt = 0; opening.skip(); }
+  const inShell = shell.current === null;
+  const xr = renderer.xr.isPresenting;
+  hands.visible = xr && inShell && flow.phase !== 'start' && flow.phase !== 'video'
+    && (flow.entered || (opening && !opening.passthrough));
+  if (hands.visible) hands.update(f.frame, f.ref);
+  if (inShell && host) host.update(f);
+  if (params.has('hud') && f.time % 1 < f.dt) {
+    $('hud').hidden = false;
+    $('hud').textContent = `${shell.fps.value.toFixed(0)} fps · ${shell.fps.ms.toFixed(1)} ms js · ${shell.fps.draws} draws · ${(shell.fps.tris / 1000).toFixed(0)}k tris · ${flow.phase}`;
+  }
+};
+
+// ---------- start ----------
+function resetFlow() {
+  if (shell.current) shell.back();
+  for (const id of ['opening', 'video', 'room']) shell.halt(id);
+  host?.reset();
+  music.stop(true);
+  hands.visible = false;
+  flow.phase = 'start';
+  flow.entered = false;
+  flow.skipped = false;
+  flow.placed = false;
+  flow.skipAt = 0;
+  rig.position.x = rig.position.z = 0;
+  $('ui').hidden = false;
+  $('restart').hidden = true;
+}
+
+async function begin() {
+  resetFlow();
+  $('ui').hidden = true;
+  $('restart').hidden = renderer.xr.isPresenting;
+  flow.phase = 'opening';
+  await shell.run('opening');
+  // ?from=: past the opening once it has seen the head for a moment.
+  if (FROM) flow.skipAt = shell.frame.time + 0.4;
+}
+
+status('Loading…');
+const loadNote = setInterval(() => {
+  if (room?.progress < 1) status(`Loading the world ${Math.round((room.progress || 0) * 100)}%`);
+}, 500);
+try {
+  [opening, room] = await Promise.all([shell.load('opening'), shell.load('room')]);
+} finally {
+  clearInterval(loadNote);
+}
+host = createHost({ ctx: shell.ctx, room, onChoose: choose, onQuit: () => renderer.xr.getSession()?.end().catch(() => {}) });
+room.onLastPose = () => host.offerVideo();
+// The video, then the games, load behind the start card.
+shell.load('video').then((v) => v.preload()).catch((err) => console.warn('[director] video:', err));
+const gamesReady = (async () => {
+  for (const id of ['jetski', 'surf']) await shell.load(id).catch((err) => console.warn(`[director] ${id}:`, err));
+})();
+window.__director = { shell, flow, get opening() { return opening; }, get room() { return room; }, get host() { return host; }, choose, begin, gamesReady };
+
+status('');
+const xrModes = shell.pick.xrModes || [];
+if (xrModes.length) {
+  $('enterXr').disabled = false;
+  $('enterXr').textContent = xrModes.includes('immersive-ar') ? 'Enter' : 'Enter VR';
+  $('enterXr').onclick = async () => {
+    music.unlock();
+    shell.module('video')?.unlock();
+    try {
+      const s = await shell.enterXR({ prefer: 'ar' });
+      s.session.addEventListener('end', () => resetFlow());
+      await begin();
+    } catch (err) {
+      status(`Could not start: ${err.message || err}`);
+    }
+  };
+} else {
+  $('enterXr').textContent = 'No headset here';
+}
+$('flat').disabled = false;
+$('flat').onclick = () => { music.unlock(); shell.module('video')?.unlock(); begin(); };
+$('restart').onclick = () => resetFlow();
+if (params.has('autostart')) begin();

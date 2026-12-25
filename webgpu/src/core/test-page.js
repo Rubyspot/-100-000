@@ -95,6 +95,6 @@ shell.onFrame = (f) => {
       else if (!e.selecting) held.delete(k);
     }
   }
-  if (f.time % 1 < f.dt) $('hud').textContent = `${shell.fps.value.toFixed(0)} fps · ${shell.fps.ms.toFixed(1)} ms js · ${renderer.info.render.drawCalls} draws · ${(renderer.info.render.triangles / 1000).toFixed(0)}k tris`;
+  if (f.time % 1 < f.dt) $('hud').textContent = `${shell.fps.value.toFixed(0)} fps · ${shell.fps.ms.toFixed(1)} ms js · ${shell.fps.draws} draws · ${(shell.fps.tris / 1000).toFixed(0)}k tris`;
 };
 window.__shell = shell;

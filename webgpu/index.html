@@ -1,16 +1,14 @@
 <!doctype html>
 <html lang="en">
 <head>
-<!-- Every relative URL on this page is from the site's root, so the old
-     build's modules (video, buttons, hands, Jane, the race) find their files
-     as they do on the root page. The rebuild's own files are under webgpu/. -->
+<!-- Every relative URL on this page is from the site's root (the old build's
+     modules it still uses find their files as on the root page). The
+     rebuild's own files are under webgpu/; src/director/ runs the parts. -->
 <base href="../">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>$100,000 musical experience · WebGPU</title>
 <style>
-  /* The start card in the jetski race's style, over Ilia's picture of the
-     room with Jane (assets/start.jpg), as on the root page. */
   @font-face { font-family: Fredoka; font-weight: 600; src: url(./jetski/assets/fonts/fredoka-latin-600-normal.woff2) format("woff2"); font-display: swap; }
   @font-face { font-family: Fredoka; font-weight: 700; src: url(./jetski/assets/fonts/fredoka-latin-700-normal.woff2) format("woff2"); font-display: swap; }
   :root { --plum: #2a1030; --pink: #ff4fa3; --yellow: #ffd23f; --cream: #fff6e0; --muted: #e7c9dc; }
@@ -28,22 +26,18 @@
   button { font: inherit; font-weight: 700; border: 3px solid var(--plum); border-radius: 999px; padding: 14px 22px; cursor: pointer; }
   button:disabled { opacity: .45; cursor: default; }
   #enterXr { background: var(--yellow); color: var(--plum); width: 100%; font-size: 1.25rem; }
+  #flat { background: transparent; color: var(--cream); border-color: var(--pink); width: 100%; margin-top: 10px; padding: 10px 18px; }
   button:focus-visible { outline: 3px solid var(--cream); outline-offset: 2px; }
   .status { font-variant-numeric: tabular-nums; color: var(--muted); margin: 14px 0 0; font-size: .92rem; }
   .status:empty { display: none; }
   .gpu { display: inline-block; margin-top: 10px; padding: 2px 10px; border-radius: 999px; font-size: .8rem;
     background: var(--plum); border: 2px solid var(--pink); color: var(--cream); }
   .gpu[hidden] { display: none; }
-  details { margin-top: 18px; }
+  details { margin-top: 18px; font-size: .9rem; color: var(--muted); }
   summary { cursor: pointer; color: var(--yellow); font-weight: 700; }
-  #options { display: grid; gap: 8px; margin-top: 10px; }
-  #options label { display: grid; gap: 2px; font-size: .85rem; color: var(--muted); }
-  select, #link { font: inherit; font-size: .9rem; color: var(--plum); background: var(--cream); border: 2px solid var(--plum);
-    border-radius: 10px; padding: 6px 8px; width: 100%; box-sizing: border-box; }
-  .linkrow { display: flex; gap: 6px; margin-top: 10px; }
-  #copy { background: var(--pink); color: var(--cream); padding: 6px 14px; font-size: .9rem; white-space: nowrap; }
-  #replay { position: fixed; right: 16px; bottom: 16px; background: var(--yellow); color: var(--plum); }
-  #replay[hidden] { display: none; }
+  details a { color: var(--cream); }
+  #restart { position: fixed; right: 16px; bottom: 16px; background: var(--yellow); color: var(--plum); padding: 10px 18px; }
+  #restart[hidden] { display: none; }
   #hud { position: fixed; left: 12px; bottom: 12px; font-size: .8rem; color: var(--muted);
     background: rgba(42,16,48,.7); padding: 4px 10px; border-radius: 10px; pointer-events: none; }
   #hud[hidden] { display: none; }
@@ -69,17 +63,22 @@
 <div id="ui">
   <div class="card">
     <h1>$100,000<span>musical experience</span></h1>
-    <button id="enterXr" disabled>Enter VR</button>
+    <button id="enterXr" disabled>Enter</button>
+    <button id="flat" disabled>Play on this screen</button>
     <p class="status" id="status">Loading…</p>
     <span class="gpu" id="gpu" hidden></span>
-    <details id="test">
-      <summary>Test options</summary>
-      <div id="options"></div>
-      <div class="linkrow"><input id="link" readonly aria-label="Link with these options"><button id="copy" type="button">Copy link</button></div>
+    <details>
+      <summary>Test pages</summary>
+      <p>Each part alone: <a href="./webgpu/src/opening/demo.html">opening</a> ·
+        <a href="./webgpu/shell.html">games and video</a> ·
+        <a href="./webgpu/water.html">water</a> ·
+        <a href="./webgpu/src/gull/test.html">seagull</a> ·
+        <a href="./webgpu/standin.html">the old opening on WebGPU</a>.
+        Skip ahead with <code>?from=room</code>, <code>video</code>, <code>jetski</code> or <code>surf</code>.</p>
     </details>
   </div>
 </div>
-<button id="replay" hidden>Replay</button>
+<button id="restart" hidden>Start again</button>
 <div id="hud" hidden></div>
 <script>
   // Show any startup error on the card instead of hanging on "Loading…".
@@ -90,6 +89,6 @@
   addEventListener('error', function (e) { if (e.message || e.error) showError(e.message || e.error.message); });
   addEventListener('unhandledrejection', function (e) { showError((e.reason && e.reason.message) || String(e.reason)); });
 </script>
-<script type="module" src="./webgpu/src/experience.js"></script>
+<script type="module" src="./webgpu/src/director/index.js"></script>
 </body>
 </html>

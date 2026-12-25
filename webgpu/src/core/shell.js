@@ -238,7 +238,7 @@ export async function createShell({ params = new URLSearchParams(location.search
   const f = { time: 0, dt: 0, frame: null, ref: null, session: null, head: camera, input: input.state };
   shell.frame = f;
   let last = null;
-  const fps = { frames: 0, since: 0, value: 0, ms: 0, msSum: 0 };
+  const fps = { frames: 0, since: 0, value: 0, ms: 0, msSum: 0, draws: 0, tris: 0 }; // draws, tris: the last frame's
   shell.fps = fps;
   const STEP = +(params.get('step') || 0); // fixed clock for headless tests
 
@@ -271,6 +271,9 @@ export async function createShell({ params = new URLSearchParams(location.search
       if ((m.scene ?? scene) === world) m.update(f);
     }
     renderer.render(world, camera);
+    // three resets its counters at the start of each frame: keep this one's.
+    fps.draws = renderer.info.render.drawCalls;
+    fps.tris = renderer.info.render.triangles;
     fps.frames++;
     fps.msSum += performance.now() - a;
     if (time - fps.since >= 1) {
@@ -279,6 +282,11 @@ export async function createShell({ params = new URLSearchParams(location.search
       fps.frames = 0; fps.msSum = 0; fps.since = time;
     }
   }
-  renderer.setAnimationLoop(loop);
+  // ?clock=hand (headless tests on a flat page): no loop of its own;
+  // shell.step(n, dt) draws n frames dt seconds apart.
+  if (params.get('clock') === 'hand') {
+    let tHand = 0;
+    shell.step = (n = 1, dt = 1 / 30) => { for (let i = 0; i < n; i++) { tHand += dt; loop(tHand * 1000, null); } };
+  } else renderer.setAnimationLoop(loop);
   return shell;
 }
