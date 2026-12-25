@@ -38,6 +38,8 @@ const CORAL = [[0.79, 0.44, 0.35], [0.56, 0.48, 0.36], [0.85, 0.6, 0.42], [0.69,
 
 // Height and colour maps of the floor (coral heads included) for the shared
 // water: RedFormat half-float height (0..1 over heightRange) and sRGB colour.
+// The textures exist at once (empty); fill() computes them a few rows at a
+// time, yielding between slices, so making the game never blocks a frame.
 export function bakeSeabed({ rect = [-260, -150, 460, 290], width = 1024, height = 640, heightRange = [-20, 6] } = {}) {
   const [x0, z0, x1, z1] = rect, [h0, h1] = heightRange;
   const H = new Uint16Array(width * height), C = new Uint8Array(width * height * 4);
@@ -51,7 +53,7 @@ export function bakeSeabed({ rect = [-260, -150, 460, 290], width = 1024, height
       }
   }
   const toS = (v) => Math.round(255 * Math.pow(Math.min(1, Math.max(0, v)), 1 / 2.2));
-  for (let j = 0; j < height; j++) {
+  const row = (j) => {
     const z = z0 + ((j + 0.5) / height) * (z1 - z0);
     for (let i = 0; i < width; i++) {
       const x = x0 + ((i + 0.5) / width) * (x1 - x0);
@@ -77,7 +79,7 @@ export function bakeSeabed({ rect = [-260, -150, 460, 290], width = 1024, height
       H[o] = THREE.DataUtils.toHalfFloat((y - h0) / (h1 - h0));
       C[o * 4] = toS(c[0]); C[o * 4 + 1] = toS(c[1]); C[o * 4 + 2] = toS(c[2]); C[o * 4 + 3] = 255;
     }
-  }
+  };
   const heightTex = new THREE.DataTexture(H, width, height, THREE.RedFormat, THREE.HalfFloatType);
   heightTex.minFilter = heightTex.magFilter = THREE.LinearFilter;
   heightTex.needsUpdate = true;
@@ -85,6 +87,15 @@ export function bakeSeabed({ rect = [-260, -150, 460, 290], width = 1024, height
   albedo.colorSpace = THREE.SRGBColorSpace;
   albedo.minFilter = THREE.LinearMipmapLinearFilter; albedo.magFilter = THREE.LinearFilter;
   albedo.generateMipmaps = true;
-  albedo.needsUpdate = true;
-  return { height: heightTex, albedo, rect, heightRange };
+  async function fill(sliceMs = 6) {
+    let j = 0;
+    while (j < height) {
+      const t0 = performance.now();
+      while (j < height && performance.now() - t0 < sliceMs) row(j++);
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    heightTex.needsUpdate = true;
+    albedo.needsUpdate = true;
+  }
+  return { height: heightTex, albedo, rect, heightRange, fill };
 }

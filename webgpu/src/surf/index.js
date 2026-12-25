@@ -70,7 +70,8 @@ export function createSurf(ctx) {
   let levelId = (O.level && LEVELS[O.level]) ? O.level : (params.get('level') in LEVELS ? params.get('level') : 'mellow');
   // The ocean is the shared water (?water=own: the stand-in sea), with the reef in its seabed maps.
   const shared = params.get('water') !== 'own';
-  const sea = createSea({ sky, level: LEVELS[levelId], renderer, shared, seabed: shared ? bakeSeabed() : null });
+  const seabed = shared ? bakeSeabed() : null;   // filled in ready, in slices
+  const sea = createSea({ sky, level: LEVELS[levelId], renderer, shared, seabed });
   scene.add(sea.group);
   if (debug) window.__sea = sea;
   const world = createWorld({ uUnder: sea.uUnder });
@@ -602,6 +603,8 @@ export function createSurf(ctx) {
 
   // ---------- module API ----------
   const ready = (async () => {
+    await sky.bake();
+    if (seabed) await seabed.fill();
     // The HUD and the fade go on the shared camera only while surf runs (start/stop).
     hud = createHud(camera);
     scene.add(menu.group, menuBtn.group);
