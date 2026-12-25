@@ -159,8 +159,8 @@ def feathers():
     for i in range(3):
         s = 0.85 - 0.25 * i
         base = lerp(SHOULDER, ELBOW, s) + np.array([0, 0.002, -0.006])
-        out.append(dict(name=f'ter{i + 1}', base=base, dir=dir_xz(-100 - 8 * i), length=0.115 - 0.01 * i,
-                        width=0.036, bone='upperarm', slot='T', layer=30 + i, rachis=0.45))
+        out.append(dict(name=f'ter{i + 1}', base=base, dir=dir_xz(-100 - 8 * i), length=0.100 - 0.01 * i,
+                        width=0.030, bone='upperarm', slot='T', layer=30 + i, rachis=0.45))
     return out
 
 
@@ -174,5 +174,5 @@ def tail_feathers():
         ang = -90 + 20 * k                  # fanned a little
         base = np.array([0.030 * k, 0.012 + 0.002 * (1 - abs(k)), -0.150])
         out.append(dict(name=f'tail{i + 1}', base=base, dir=dir_xz(ang, -0.03), length=0.135 - 0.008 * abs(k),
-                        width=0.034, k=k, layer=int(round((1 - abs(k)) * 6)), rachis=0.5))
+                        width=0.040, k=k, layer=int(round((1 - abs(k)) * 6)), rachis=0.5))
     return out

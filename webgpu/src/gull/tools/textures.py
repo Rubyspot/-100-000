@@ -122,11 +122,11 @@ zt = z.reshape(H, BODY_W)
 top = topness.reshape(H, BODY_W)
 mantle = smooth(0.12, 0.55, top + 0.15 * np.exp(-((zt - 0.02) / 0.05) ** 2)) * smooth(-0.12, -0.085, zt) * (1 - smooth(0.07, 0.098, zt))
 base = mix(np.broadcast_to(WHITE, (H, BODY_W, 3)), GREY, mantle)
-shade = 0.985 + 0.015 * feather_h + 0.008 * streak
+shade = 0.995 + 0.005 * feather_h + 0.006 * streak
 c = base * shade[..., None]
 # a faint cool tint under the belly and chin, warm on the back of the head
 col[:, :BODY_W] = c
-hgt[:, :BODY_W] = 0.10 * feather_h + 0.03 * streak
+hgt[:, :BODY_W] = 0.05 * feather_h + 0.03 * streak
 occ[:, :BODY_W] = 0.88 + 0.12 * feather_h
 rough[:, :BODY_W] = 0.78 - 0.06 * feather_h
 
@@ -269,17 +269,17 @@ def feather_sprite(kind, under, rachis, tip_round=0.20, seed=0):
     elif kind == 'P4':
         c = mix(c, WHITE, smooth(0.90, 0.93, tt))
     elif kind == 'S':
-        c = mix(c, WHITE, smooth(0.80, 0.86, tt) * (0.6 + 0.4 * (~outer)))
+        c = mix(c, WHITE, smooth(0.83, 0.88, tt))
     elif kind == 'T':
-        c = mix(c, WHITE, smooth(0.70, 0.78, tt))
+        c = mix(c, WHITE, smooth(0.80, 0.86, tt))
     elif kind == 'R':
         c = np.broadcast_to(WHITE, c.shape).copy()
     # downy, paler base hidden under the coverts
     c = mix(c, WHITE * 0.95, 0.5 * (1 - smooth(0.05, 0.25, tt)))
-    shade = 0.93 + 0.04 * barb + 0.03 * barbn - 0.05 * d ** 3
+    shade = 0.93 + 0.035 * barb + 0.03 * barbn - 0.05 * d ** 3 - 0.025 * smooth(0.8, 1.0, d) * (tt < 0.97)
     c = c * shade[..., None]
     rach_col = WHITE * 0.92 if kind not in PAT else mix(np.broadcast_to(WHITE * 0.9, c.shape), blk * 1.3, 0.7)
-    c = mix(c, rach_col, rach * 0.85)
+    c = mix(c, rach_col, rach * (0.85 if kind in PAT else 0.25))
     h = 0.5 * (1 - d) * (alpha > 0.5) + 0.15 * barb + 0.3 * rach
     return np.concatenate([c, alpha[..., None]], -1), h
 
@@ -289,7 +289,7 @@ for n in ORDER:
     for under in (False, True):
         x0, y0 = SLOTS[n + ('b' if under else 't')]
         rx = 0.30 if n in ('P10', 'P9', 'P8', 'P7') else 0.40
-        tip = 0.16 if n.startswith('P') else 0.10
+        tip = 0.16 if n.startswith('P') else 0.06
         sprite, h = feather_sprite(n, under, rx, tip, seed)
         seed += 1
         fcol[y0:y0 + SLOT_H, x0:x0 + SLOT_W] = sprite
@@ -334,7 +334,7 @@ def covert_sheet(under):
         c = mix(c, WHITE, 0.8)
         c = mix(c, srgb('#c4c9cd'), smooth(0.7, 1.0, s) * 0.5)
     noise = gaussian_filter(rng.standard_normal((h, w)).astype(np.float32), (1.5, 0.6))
-    c = c * (0.9 + 0.1 * hh + 0.02 * noise)[..., None]
+    c = c * (0.86 + 0.14 * hh + 0.02 * noise)[..., None]
     fcol[y:y + h, x:x + w] = np.concatenate([c, alpha[..., None]], -1)
     fhgt[y:y + h, x:x + w] = 0.6 * hh + 0.1 * noise
 
