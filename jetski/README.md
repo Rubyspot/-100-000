@@ -105,6 +105,22 @@ physics.
   lines show in a speech bubble. The scan is Ilia's Jetski.sog cut to 75k splats without spherical
   harmonics (`assets/jane/jetski-75k.sog`), sized in the units the room uses for her (1.75 m tall).
 
+## How it feels
+
+`feel.js` and `../haptics.js` (Dec 25, item 5 of the wow plan):
+
+- **Slow motion over the ramps**: off the lip at speed, time runs at about a third for some 1.7 seconds, long
+  enough to look round and take the golden bill with the water off the hull hanging round you, and is back
+  to normal before the splash. The music goes under, the engine drops, the lap clock slows with it, so it
+  costs nothing. In the last 17 m, side by side with Jane, it does the same with a heartbeat.
+- **Wind** in each ear, with gusts that reach one before the other; turn your head and the ear that faces
+  the way you go hears more of it.
+- **Water on your visor** after a hard landing, a knock, or in the rooster tail behind Jane: little lenses
+  that run down and dry in a second or two, more at the edges of the view than in the middle.
+- **Jane's wake** is there to ride over: a ridge along each edge of the foam, highest just behind her.
+- **Buzz** in the controllers for the engine, bills, wakes, landings, knocks, the countdown and the finish.
+  (Tracked hands have nothing to buzz.)
+
 ## Interface
 
 Hot pink, sunny yellow, cream and plum, set in Fredoka (`assets/fonts`, SIL Open Font License): a dash on
@@ -121,7 +137,7 @@ little every cycle, through an exhaust pipe and a muffler box of fixed length (t
 while the revs sweep through them), a wet exhaust that blubbers with bubbles at low speed and clears when
 the hull planes, intake roar under the seat with the throttle, the pump's whine, the limiter cutting in
 when the pump leaves the water, and pops off the throttle. Where audio worklets are missing, a firing loop
-stands in. Then water rush under the hull, wind, hull slaps, wall scrape and thuds, boost whoosh, a pluck that climbs a pentatonic scale with the combo and a crackle on each bill,
+stands in. Then water rush under the hull, wind in both ears, hull slaps, wall scrape and thuds, boost whoosh, a pluck that climbs a pentatonic scale with the combo and a crackle on each bill,
 gate chimes, a boing off the ramps, countdown, fanfare. Reverb and a slap-back echo make the canals sound
 enclosed. Jane's engine and the gulls are positioned in space. The Crispy J playlist plays on top
 (`?music=0`). Recorded `engine.mp3`, `ocean.mp3` or `splash.mp3` in `audio/`, listed in
@@ -136,6 +152,7 @@ enclosed. Jane's engine and the gulls are positioned in space. The Crispy J play
 - `main.js`, `index.html`: the standalone page (start card, Enter VR, preview).
 - `world.js`: course, islands, canals, props, collisions, and the baked maps (distance to land, depth,
   light on the water, sun and sky on every rock vertex).
+- `feel.js`: slow motion, drops on the visor, Jane's wake to ride over (`../haptics.js`: the buzz).
 - `ocean.js`, `sky.js`: water and sky. `craft.js`: jetski physics. `controls.js`: hands, controllers,
   keyboard. `hud.js`: the interface; `back-button.js`: Back. `gulls.js`: flock (banking into
   turns, gliding with bursts of flapping), bills, combo. `effects.js`: wake, spray (sheets off the bow, the
@@ -152,11 +169,12 @@ enclosed. Jane's engine and the gulls are positioned in space. The Crispy J play
 `window.simulate(seconds)`), `?bar=0.36,0.42`, `?riser=0.12`, `?steer=1.3` (steering gain),
 `?throttle=any` (either hand is the throttle), `?bill=0.9` (width of a bill, metres), `?fb=0.9` (headset resolution scale),
 `?music=0`, `?vignette=0`, `?streaks=0`, `?heave=0` (the view keeps its height), `?jane=simple` (no scan),
+`?slowmo=0`, `?drops=0`, `?wakes=0`, `?buzz=0` (parts of how it feels, off),
 `?quit=95` (Quit's angle to the right of the heading; `=off` leaves it out), `?back=65` (Back's angle to the
 right in the headset; `=bar` puts it on the handlebar).
 
 In the opening: `?bar=`, `?riser=`, `?steer=`, `?throttle=any`, `?vignette=0`, `?streaks=0`, `?heave=0`,
-`?music=0`, `?debug` and `?autopilot` work the same way, `?aa=1` turns multisampling on for the session, and `?race=0` leaves the
+`?slowmo=0`, `?drops=0`, `?wakes=0`, `?buzz=0`, `?music=0`, `?debug` and `?autopilot` work the same way, `?aa=1` turns multisampling on for the session, and `?race=0` leaves the
 race out (the floating jetski then opens this page).
 
 ## Testing without a headset

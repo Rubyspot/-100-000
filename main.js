@@ -1488,6 +1488,8 @@ const raceReady = (params.get('race') === '0' ? Promise.resolve(null) : import('
       ...(Number.isFinite(raceRiser) ? { riser: raceRiser } : {}),
       ...(Number.isFinite(raceSteer) ? { steer: raceSteer } : {}),
       ...(params.get('throttle') === 'any' ? { throttle: 'any' } : {}),
+      // How the ride feels (jetski/feel.js): ?slowmo=0, ?drops=0, ?wakes=0, ?buzz=0.
+      ...Object.fromEntries(['slowmo', 'drops', 'wakes', 'buzz'].map((k) => [k, params.get(k) !== '0'])),
     },
   });
   return r.ready.then(() => { raceBox.api = r; return r; });

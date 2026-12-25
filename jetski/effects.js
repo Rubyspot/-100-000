@@ -42,6 +42,7 @@ export function createWake(scene, ocean) {
   let acc = 0, fresh = true;
   const baseFoam = mat.uniforms.foamColor.value.clone(), gold = new THREE.Color(0xff8fc6);
   return {
+    points: pts,             // newest first (feel.js makes the ridges of it)
     reset() { fresh = true; },
     // 0..1: tint the wake gold (boost).
     setTint(k) { mat.uniforms.foamColor.value.copy(baseFoam).lerp(gold, k * 0.75); },
