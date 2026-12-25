@@ -62,6 +62,10 @@ bills, Jane, fades) and `SurfHudPanel.kt` (Compose HUD). The player never moves:
 around the head each frame. `SurfGameTest` plays a full session headless with the autopilot; set
 `adb shell setprop debug.crispyj.autopilot 1` to let the autopilot ride on a device or emulator.
 
+The sea turns to whichever way you faced when the game started, and pulls and leans are measured
+along that direction. With no hands tracked for 4 s (controllers in hand, or the emulator), the
+game paddles for you when a wave comes and leaning your head steers.
+
 ## Things to check on first run
 
 - Splat orientation: Jane should stand upright facing you, the room should be upright.

@@ -127,6 +127,11 @@ object SurfGame {
     private var fadeDone: (() -> Unit)? = null
     private var calibrated = false
     private val calib = floatArrayOf(0f, 1.5f, 0f)
+    /** The way the player faced at the start (radians): the board's forward. */
+    private var calibYaw = 0f
+    /** No hands seen for a while: the game paddles for you and your head steers. */
+    private var assist = false
+    private var noHands = 0f
     private var autopilot = false
 
     // Scene.
@@ -206,10 +211,14 @@ object SurfGame {
 
     /** Tests: run the game's rules and physics with no scene, steered by the autopilot. */
     var headless = false
+    var headlessAutopilot = true
 
     fun start() {
         if (headless) {
-            autopilot = true
+            autopilot = headlessAutopilot
+            assist = false
+            noHands = 0f
+            input.forcedPaddle = null
             Wave.reset()
             elapsed = 0f
             rides = 0
@@ -231,6 +240,9 @@ object SurfGame {
         rides = 0
         total = 0f
         calibrated = false
+        assist = false
+        noHands = 0f
+        input.forcedPaddle = null
         toLineup(first = true)
         state = S.INTRO
         since = 0f
@@ -418,17 +430,38 @@ object SurfGame {
         }
     }
 
+    /**
+     * Hands-free play (controllers in hand, or tracking lost): after 4 s without hands the game
+     * paddles for you when a wave comes, and leaning your head steers.
+     */
+    private fun runAssist(dt: Float) {
+        noHands = if (input.handsSeen == 0) noHands + dt else 0f
+        val was = assist
+        assist = noHands > 4f || (assist && input.handsSeen == 0)
+        if (assist && !was) {
+            SurfHud.jane = "No hands? I'll paddle for you. Lean your head to steer!"
+            log("assist on")
+        }
+        if (!assist) {
+            input.forcedPaddle = null
+            return
+        }
+        val w = incoming()
+        input.forcedPaddle = if (state == S.PADDLE || (state == S.LINEUP && w != null && pz - w.z < 14)) 1.3f else null
+    }
+
     fun update(dt: Float) {
         if (!running) return
         elapsed += dt
         val t = elapsed
-        if (autopilot) runAutopilot()
+        if (autopilot) runAutopilot() else runAssist(dt)
         input.update(dt)
         if (!calibrated && t > 0.3f) {
             // Where your head is at the start becomes the rider's eyes.
             calib[0] = input.head[0]
             calib[1] = input.head[1]
             calib[2] = input.head[2]
+            calibYaw = input.headYaw
             calibrated = true
             input.recenter()
             placeButtons()
@@ -647,7 +680,7 @@ object SurfGame {
         val yaw = atan2(-cos(phi), -sin(phi))
         val yawDeg = Math.toDegrees(yaw.toDouble()).toFloat()
         outer.pos = Vector3(calib[0], calib[1] - eyeY, calib[2])
-        outer.turn(yaw = -yawDeg, roll = if (state == S.WIPE) wipeRoll * 30f * ease((t - since) / 0.9f) else 0f)
+        outer.turn(yaw = Math.toDegrees(calibYaw.toDouble()).toFloat() - yawDeg, roll = if (state == S.WIPE) wipeRoll * 30f * ease((t - since) / 0.9f) else 0f)
         inner.pos = Vector3(-px, 0f, -pz)
         visuals.update(px, pz, t)
 
@@ -688,15 +721,24 @@ object SurfGame {
         fade.enabled = tint > 0.001f
     }
 
+    /** A point [right] m to the right, [up] m up and [ahead] m ahead of the start pose. */
+    private fun fromHead(right: Float, up: Float, ahead: Float): Vector3 {
+        val s = sin(calibYaw)
+        val c = cos(calibYaw)
+        // Forward is (-s, 0, -c), right is (c, 0, -s).
+        return Vector3(calib[0] + right * c - ahead * s, calib[1] + up, calib[2] - right * s - ahead * c)
+    }
+
     private fun placeButtons() {
+        val yawDeg = Math.toDegrees(calibYaw.toDouble()).toFloat()
         // In reach, low on the right (again) and further right (back).
-        again.pos = Vector3(calib[0] + 0.12f, calib[1] - 0.42f, calib[2] - 0.45f)
-        again.turn(pitch = -40f)
-        back.pos = Vector3(calib[0] + 0.42f, calib[1] - 0.38f, calib[2] - 0.3f)
-        back.turn(pitch = -35f, yaw = -45f)
+        again.pos = fromHead(0.12f, -0.42f, 0.45f)
+        again.turn(pitch = -40f, yaw = yawDeg)
+        back.pos = fromHead(0.42f, -0.38f, 0.3f)
+        back.turn(pitch = -35f, yaw = yawDeg - 45f)
         hud?.let {
-            it.pos = Vector3(calib[0], calib[1] + 0.05f, calib[2] - 1.4f)
-            it.turn(pitch = 0f)
+            it.pos = fromHead(0f, 0.05f, 1.4f)
+            it.turn(yaw = yawDeg)
         }
     }
 
