@@ -9,6 +9,7 @@
 //   host.offerVideo();          // her last pose: the video button comes up
 //   host.afterVideo();          // back from the video: the two games
 //   host.back(game, result);    // back from a game: all three
+//   host.wait(game);            // a picked game is still loading
 //   host.update(f);             // each frame while the room is on show
 //   host.hide();                // before the video or a game
 //   host.talking                // to duck the music
@@ -27,6 +28,10 @@ const LINES = {
     "Now let's go outside. The ocean is calling.",
     'Race me on a jetski around the island, or paddle out and catch a wave. Touch the one you like!',
   ],
+};
+const WAIT = {
+  jetski: "One second, I'm getting the jetskis ready!",
+  surf: "One second, I'm waxing your board!",
 };
 const dollars = (n) => `$${Math.round(n || 0).toLocaleString('en-US')}`;
 function backLines(game, r) {
@@ -164,13 +169,15 @@ export function createHost({ ctx, room, onChoose, onQuit }) {
   const flat = () => !renderer.xr.isPresenting;
   function show(ids) {
     const { position, forward } = room.arrival;
-    const dist = flat() ? 0.8 : 0.62, drop = flat() ? 0.12 : 0.2;
+    // On a flat page: under her, where the view has turned to.
+    if (flat()) camera.getWorldDirection(forward).setY(0).normalize();
+    const dist = flat() ? 1 : 0.62, drop = flat() ? 0.5 : 0.2;
     // 28 cm between their middles: their name plates are 25 cm wide.
     const step = 2 * Math.asin(0.14 / dist);
     for (const b of Object.values(buttons)) b.b.root.visible = false;
     ids.forEach((id, i) => {
       const b = buttons[id];
-      const a = (i - (ids.length - 1) / 2) * step - THREE.MathUtils.degToRad(ids.length > 1 ? 6 : 0);
+      const a = (i - (ids.length - 1) / 2) * step - THREE.MathUtils.degToRad(ids.length > 1 && !flat() ? 6 : 0);
       _v.copy(forward).applyAxisAngle(THREE.Object3D.DEFAULT_UP, -a);
       b.b.root.position.set(position.x + _v.x * dist, st.eyes.y - drop, position.z + _v.z * dist);
       b.b.root.visible = true;
@@ -233,6 +240,12 @@ export function createHost({ ctx, room, onChoose, onQuit }) {
       placeQuit();
       hideButtons();
       speak(backLines(game, result), () => show(['video', 'jetski', 'surf']));
+    },
+    wait(game) {
+      st.phase = 'wait';
+      group.visible = true;
+      hideButtons();
+      speak([WAIT[game] ?? 'One second!']);
     },
     hide() {
       hush();

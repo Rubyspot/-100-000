@@ -14,13 +14,14 @@
 // to the display); where there are no layers (Vision Pro, flat screens) it
 // draws the video on a half sphere per eye.
 //
-// The player itself is the submitted build's video.js (streams Ilia's 8K
-// master or its lighter 8K copy from raw.githubusercontent.com on a headset,
-// the 4K copy in /video/ elsewhere; ?video=original|light|8k|4k picks), and
-// its palm-sized controls (back 10 s, pause, close) are the Dec 23 ones,
-// centred under the picture.
+// The player is a copy of the submitted build's video.js (player.js; it also
+// streams with ManagedMediaSource where Safari has only that). It plays Ilia's
+// 8K master or its lighter 8K copy from raw.githubusercontent.com on a
+// headset and the 4K copy in /video/ elsewhere (?video=original|light|8k|4k
+// picks). Its palm-sized controls (back 10 s, pause, close) are the Dec 23
+// ones, centred under the picture.
 import * as THREE from 'three/webgpu';
-import { Video180 } from '../../../video.js';
+import { Video180 } from './player.js';
 import { VideoControls } from '../legacy/video-controls.js';
 
 const ORIGINAL_SRC = 'https://raw.githubusercontent.com/Rubyspot/-100-000/video-8k/full/';

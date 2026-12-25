@@ -64,20 +64,24 @@ export function createRoom(ctx) {
   // ---------- the stencil mask ----------
   const masked = [];
   let isMasked = false;
-  const STENCIL = { stencilWrite: true, stencilRef: 1, stencilFail: THREE.KeepStencilOp, stencilZFail: THREE.KeepStencilOp, stencilZPass: THREE.KeepStencilOp };
+  // One test for both states, so stepping through the portal makes no new
+  // GPU pipeline (the reference value isn't part of one): it passes where
+  // ref <= stencil. Ref 1 draws only inside the portal (stencil 1), ref 0
+  // everywhere.
+  const STENCIL = { stencilWrite: true, stencilFunc: THREE.LessEqualStencilFunc, stencilFail: THREE.KeepStencilOp, stencilZFail: THREE.KeepStencilOp, stencilZPass: THREE.KeepStencilOp };
   function mask(m) {
-    Object.assign(m, STENCIL, { stencilFunc: isMasked ? THREE.EqualStencilFunc : THREE.AlwaysStencilFunc });
+    Object.assign(m, STENCIL, { stencilRef: isMasked ? 1 : 0 });
     masked.push(m);
     return m;
   }
   // Radix can remake its material, so the splats get it every frame.
   function maskSplats() {
     const m = world?.splats.material;
-    if (m) Object.assign(m, STENCIL, { stencilFunc: isMasked ? THREE.EqualStencilFunc : THREE.AlwaysStencilFunc });
+    if (m) Object.assign(m, STENCIL, { stencilRef: isMasked ? 1 : 0 });
   }
   function setMasked(on) {
     isMasked = on;
-    for (const m of masked) m.stencilFunc = on ? THREE.EqualStencilFunc : THREE.AlwaysStencilFunc;
+    for (const m of masked) m.stencilRef = on ? 1 : 0;
     maskSplats();
   }
 
@@ -169,6 +173,17 @@ export function createRoom(ctx) {
   });
 
   const _v = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
+  function warmSorting() {
+    // WebGPU only: the WebGL2 backend has no compute pipelines to make.
+    if (!ctx.isWebGPU || !world?.splats.prepare) return;
+    const cam = ctx.camera;
+    world.splats.prepare(cam);
+    world.jane.freeze('form', 0.5, 0);
+    world.splats.prepare(cam);
+    world.jane.freeze('morph', 0.5, 0);
+    world.splats.prepare(cam);
+    world.jane.hide();
+  }
   function setShown(on) {
     root.visible = on;
     if (world) world.splats.visible = on;
@@ -181,11 +196,22 @@ export function createRoom(ctx) {
     onMorph: null,     // each change of pose (a sparkle sound, say)
     get progress() { return progress; }, // 0..1, loading the splats
     // The room and Jane's first pose in, the outside picture, shaders made.
+    // Every GPU pipeline is made here, not when the portal opens: the
+    // splats' sorting passes by running them once for each thing they read
+    // (the room alone, Jane forming, one pose turning into the next), then
+    // the drawing ones (the splats are in the shell's scene, not under root).
     ready: Promise.all([worldReady, outsideReady]).then(async () => {
-      const was = root.visible;
+      const was = root.visible, cam = ctx.camera;
       setShown(true);
-      try { await renderer.compileAsync(root, ctx.camera, scene); } catch (err) { console.warn('room: shaders will be made as they are drawn:', err.message || err); }
+      try {
+        warmSorting();
+        await renderer.compileAsync(root, cam, scene);
+        if (world) await renderer.compileAsync(world.splats, cam, scene);
+      } catch (err) { console.warn('room: shaders will be made as they are drawn:', err.message || err); }
       setShown(was);
+      // Jane's later poses make the sorting passes bigger: again once they
+      // are all in, if the room isn't on show yet.
+      world?.jane.ready?.then(() => { if (!root.visible) warmSorting(); }).catch(() => {});
     }),
     get world() { return world; },
     get jane() { return world?.jane ?? null; },

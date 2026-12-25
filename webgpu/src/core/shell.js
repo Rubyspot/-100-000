@@ -39,7 +39,10 @@ export async function createShell({ params = new URLSearchParams(location.search
 
   const scene = new THREE.Scene();
   scene.name = 'shell';
-  const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.03, 4000);
+  // Flat pages: 70 degrees up and down, but never under 56 across, so a
+  // phone held upright still sees the whole portal.
+  const flatFov = (aspect) => Math.max(70, THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(28)) / aspect)));
+  const camera = new THREE.PerspectiveCamera(flatFov(innerWidth / innerHeight), innerWidth / innerHeight, 0.03, 4000);
   const rig = new THREE.Group();
   rig.name = 'rig';
   rig.add(camera);
@@ -202,6 +205,10 @@ export async function createShell({ params = new URLSearchParams(location.search
   }
   addEventListener('resize', () => {
     camera.aspect = innerWidth / innerHeight;
+    // The shell's lens follows the screen; a game's own lens is left alone.
+    const was = lens.fov;
+    lens.fov = flatFov(camera.aspect);
+    if (camera.fov === was) camera.fov = lens.fov;
     camera.updateProjectionMatrix();
     renderer.setSize(innerWidth, innerHeight);
   });

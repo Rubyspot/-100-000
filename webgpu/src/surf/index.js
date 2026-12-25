@@ -633,6 +633,8 @@ export function createSurf(ctx) {
     update(f) { if (running) step(f); },
     stop() {
       running = false;
+      // The fade sphere sits on the shared camera: never leave it showing.
+      fadeV = fadeGoal = 0; fadeDone = null; fade.visible = false;
       hud && hud.setVisible(false);
       for (const hv of handViews) { rig.remove(hv.hand); rig.remove(hv.grip); }
       removeEventListener('keydown', onKey);

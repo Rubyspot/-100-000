@@ -74,6 +74,21 @@ shell
   .register('jetski', createJetski)
   .register('surf', (c) => Object.assign(createSurf(c), { features: SURF_FEATURES }), ACES);
 
+// The games load once the player is in Jane's room: their downloads and GPU
+// work would make the opening stutter. On a phone both games at once are a
+// lot of memory: there each loads when it's picked.
+const PHONE = platform === 'flat' && matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600;
+const loaded = new Set();
+let gamesReady = null;
+function loadGames() {
+  if (PHONE || gamesReady) return;
+  gamesReady = (async () => {
+    for (const id of ['jetski', 'surf']) {
+      await shell.load(id).then(() => loaded.add(id), (err) => console.warn(`[director] ${id}:`, err));
+    }
+  })();
+}
+
 // The player stands in Jane's room: she greets them.
 async function arrived() {
   // Stopped once its own update is over (this runs inside it).
@@ -88,6 +103,7 @@ async function arrived() {
   if (!flow.entered) { flow.entered = true; room.setMasked(false); music.play('intro'); }
   room.arrive();
   host.welcome(new THREE.Vector3().setFromMatrixPosition(shell.frame.head.matrixWorld));
+  loadGames();
   if (FROM && FROM !== 'room' && !flow.skipped) {
     flow.skipped = true;
     choose(FROM);
@@ -110,14 +126,18 @@ async function choose(id) {
   music.stop(true);
   flow.phase = id;
   flow.game = id;
-  status(`Loading the ${id === 'jetski' ? 'jetski race' : 'surf game'}…`);
+  // Still loading (always so on a phone): Jane says so until it's in.
+  if (!loaded.has(id)) host.wait(id);
   await shell.goTo(id, {});
+  loaded.add(id);
+  host.hide();
 }
 
 // Back from the video or a game.
 shell.onExit = (id, result) => {
   console.info('[director] back from', id, result);
   if (flow.phase === 'start') return;
+  gaze.k = 0;
   if (id === 'video') {
     room.show();
     room.afterVideo();
@@ -175,6 +195,22 @@ const music = {
   },
 };
 
+// ---------- the flat page's view ----------
+// Jane stands 50 degrees to the right of where the flight ends, and nobody
+// turns a head here: the view turns to her by itself, until it is dragged.
+const gaze = { k: 0, from: new THREE.Vector3(), to: new THREE.Vector3(), eye: new THREE.Vector3() }; // k: 0..1 turning, 2 done
+const TURN_SEC = 3.4;
+renderer.domElement.addEventListener('pointerdown', () => { if (flow.entered) gaze.k = 2; });
+function turnToJane(dt) {
+  if (!gaze.k) camera.getWorldDirection(gaze.from);
+  gaze.k = Math.min(1, gaze.k + dt / TURN_SEC);
+  const ease = gaze.k * gaze.k * (3 - 2 * gaze.k);
+  gaze.to.copy(room.janePosition()).setY(1.5).sub(camera.getWorldPosition(gaze.eye)).normalize();
+  gaze.to.lerpVectors(gaze.from, gaze.to, ease).add(camera.position); // the rig only slides
+  shell.setFlatView(camera.position, gaze.to);
+  if (gaze.k === 1 && flow.phase === 'room') gaze.k = 2;
+}
+
 // ---------- each frame ----------
 shell.onFrame = (f) => {
   music.update(f.dt);
@@ -184,6 +220,7 @@ shell.onFrame = (f) => {
   hands.visible = xr && inShell && flow.phase !== 'start' && flow.phase !== 'video'
     && (flow.entered || (opening && !opening.passthrough));
   if (hands.visible) hands.update(f.frame, f.ref);
+  if (!xr && inShell && gaze.k < 2 && flow.entered && (flow.phase === 'opening' || flow.phase === 'room')) turnToJane(f.dt);
   if (inShell && host) host.update(f);
   if (params.has('hud') && f.time % 1 < f.dt) {
     $('hud').hidden = false;
@@ -203,6 +240,7 @@ function resetFlow() {
   flow.skipped = false;
   flow.placed = false;
   flow.skipAt = 0;
+  gaze.k = 0;
   rig.position.x = rig.position.z = 0;
   $('ui').hidden = false;
   $('restart').hidden = true;
@@ -229,12 +267,9 @@ try {
 }
 host = createHost({ ctx: shell.ctx, room, onChoose: choose, onQuit: () => renderer.xr.getSession()?.end().catch(() => {}) });
 room.onLastPose = () => host.offerVideo();
-// The video, then the games, load behind the start card.
+// The video loads behind the start card.
 shell.load('video').then((v) => v.preload()).catch((err) => console.warn('[director] video:', err));
-const gamesReady = (async () => {
-  for (const id of ['jetski', 'surf']) await shell.load(id).catch((err) => console.warn(`[director] ${id}:`, err));
-})();
-window.__director = { shell, flow, get opening() { return opening; }, get room() { return room; }, get host() { return host; }, choose, begin, gamesReady };
+window.__director = { shell, flow, get opening() { return opening; }, get room() { return room; }, get host() { return host; }, get gamesReady() { return gamesReady; }, choose, begin };
 
 status('');
 const xrModes = shell.pick.xrModes || [];
