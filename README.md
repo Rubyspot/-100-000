@@ -86,7 +86,7 @@ x,z), `?height=1.75` (Jane's height), `?sparks=0.35`
 (share of her splats that fly as sparks when she transforms, 1 = all), `?poses=sing,surf,heart` (her
 poses before the video, in order), `?after=<pose>` (a pose after it; none by default), `?hold=3` (seconds on each pose),
 `?morph=2` (seconds each change takes), `?outside=<url>` (another 360 image all round; `off` keeps
-a plain sky), `?outsideturn=90` (turns it, degrees), `?controls=0.4,0.32,0` (the video controls this far
+a plain sky), `?outsideturn=90` (turns it, degrees), `?controls=0.4,0.32,45` (the video controls this far
 below the eyes and out from them, metres, and this far round to the right, degrees), `?fly=2.4` and `?speed=0.3` (the flight through the portal:
 metres and m/s), `?quit=95` (the quit button's angle to the right; `off` hides it), `?music=0.55`
 (song volume, 0 mutes), `?between=0.5` ("On My Own" after the video and the race, as a part of that
@@ -94,25 +94,7 @@ volume; 0 leaves it out), `?jane=off` (no Jane), `?autostart` (flat preview), `?
 race out; the floating jetski then opens `/jetski/`), `?aa=1` (multisampling for the whole session: off
 by default because it costs frame rate with splats, but the race's edges are smoother with it),
 `?steer=1.3` and `?throttle=any` (the race's steering gain and which hand is the throttle, see
-[jetski/README.md](jetski/README.md)), `?test` (the start card shows a test report after each headset session, with a
-Copy button: fps, late frames and worst frame for each part, the timeline, room features granted, video copy,
-errors; `quest-log.js`), `?rain=120.1,132.1` (when the money rains, in seconds of the video; 0 turns it off),
-`?ambience=0` (no surf, shimmer, whoosh, sparkle, paper or cash sounds), `?sense=0` (don't ask the headset for
-the room's planes and mesh), `?occlusion=0` (no depth sensing).
-
-Dec 23 2026, after the contest ("wow" plan, items 0 to 3):
-- The real room (`room-sense.js`): the open portal throws warm, shimmering light onto the real floor, walls and
-  furniture (from the Quest's room setup; a pool on the floor without it), the gull and the bill cast soft
-  shadows on the floor or on a table under them, and real hands in front of the gull, the bill or the portal hide
-  them (depth sensing, only before the portal is crossed). The Quest asks once for spatial data.
-- Money rain (`money-rain.js`): Ilia's 1:49 to 2:01 of the song, which is 2:00.1 to 2:12.1 of the video (its sound
-  runs 11.07 s behind the song file). About 480 bills fall around the viewer like leaves; a fingertip or a
-  controller that touches one catches it (cash ring, a buzz in that controller, a counter), and what is left
-  settles on the floor and stays until the race or a restart.
-- Sound (`ambience.js`, all synthesized at the context's rate): surf through the portal and quietly all round in
-  Jane's room, "Seagulls Love Too" muffled in the real room and opening up as the player flies through, a bell
-  shimmer as the portal opens, a whoosh through it, a sparkle with each of Jane's changes, paper flutter on the
-  bill.
+[jetski/README.md](jetski/README.md)).
 
 Run locally: `python3 -m http.server` in this folder, open http://localhost:8000.
 
@@ -134,10 +116,10 @@ rate and `?hz=0` leaves it alone.
 While it plays, three palm-sized buttons (8.4 cm) sit low at the player's right,
 within reach (`video-controls.js`): back 10 s, pause / play and close, with the
 playing time and the source's tag (8K+, 8K or 4K) above them. They stay on the
-whole time (Ilia, Nov 17), placed when the video starts centred under the
-middle of the picture, 0.4 m under the eyes and 0.32 m out, turned to face
-the player (Ilia, Nov 20: centred; `?controls=0.4,0.32,0`, a third number turns
-them that many degrees to the right, as the 45° of Nov 18).
+whole time (Ilia, Nov 17), placed when the video starts 45° round to the right of
+the middle of the picture, 0.4 m under the eyes and 0.32 m out, turned to face
+the player (Ilia, Nov 18: "lower and on the right side 45 degrees";
+`?controls=0.4,0.32,45`).
 Press one with a fingertip, or point a controller (or a pinching hand) at it and
 pull the trigger (pinch); on a flat screen, click. Close goes back to the room
 and Jane.

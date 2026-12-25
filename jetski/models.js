@@ -41,8 +41,6 @@ const PAINT = { paint: 'paint', trim: 'trim', seat: 'seat', bar: 'bar', dark: 'd
 
 // Gloss black for the parts that used to be pink (Ilia, Nov 17).
 export const JET_BLACK = 0x121316;
-// Crispy J pink for Jane's own jetski (Ilia, Nov 20, due after the contest).
-export const JET_PINK = 0xff4fa3;
 
 // Builds one jetski (forward -Z, hull bottom at y = 0):
 // { root, body (pitch and roll), bar (steering pivot), grips: [left, right],
