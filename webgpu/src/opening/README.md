@@ -51,10 +51,10 @@ opening.update({ time, dt, frame, ref, session });   // the contract's f
   and -60 (mask, quiet room, wall, hands, dimming), 4 to 14 (light, marks,
   portal, sparks). Keep the world between -50 and 3.
 - `opening.passthrough` is false where the real room can't be seen (Vision
-  Pro, a VR session, a flat page). The module then shows its own quiet room;
-  show drawn hands from the start there. With passthrough the real hands are
-  in front of the bill and the gull by themselves (a depth-only copy), so
-  don't draw hands before `onEnter`.
+  Pro, a VR session, a flat page). The module then shows its own living room
+  (1.8 MB, loaded only there); show drawn hands from the start. With
+  passthrough the real hands are in front of the bill and the gull by
+  themselves (a depth-only copy), so don't draw hands before `onEnter`.
 - `skip()` goes straight to the end (all callbacks come), `stop()` puts
   everything away, `start()` plays it again, `dispose()` frees it.
 - The gull is lit by the scene's lights. It is `../gull/`; pass
@@ -78,7 +78,7 @@ opening.update({ time, dt, frame, ref, session });   // the contract's f
 | `bird.js` | where the gull goes and when it does what |
 | `grab.js` | hands, controllers, gaze and pinch, mouse |
 | `sounds.js` | the one-file sound sprite, placed in the room |
-| `quiet-room.js` | the stand-in room where there is no passthrough |
+| `quiet-room.js` | the living room where there is no passthrough: baked light, plus the portal's own |
 | `demo.html`, `demo.js` | the opening on its own, a beach behind the portal: `?gpu=webgl`, `?wall=0` |
 
 How the wall is chosen (`scan.js`): straight ahead and about two metres away
@@ -93,6 +93,19 @@ the rays alone, so no setup is needed.
 34 draw calls and 37,000 triangles at most with the gull (15,000 of them the
 sparks, ring and note), no render targets, no screen copies. `update()` takes
 0.1 to 0.6 ms on a desktop CPU; it makes no garbage worth a pause.
+
+Without passthrough the living room adds 3 draw calls, 25,000 triangles and
+some 80 MB of textures (two more passes over its furniture while the ripple
+runs).
+
+## The living room
+
+`../../assets/opening/room.*` and `room-*` are made by `make-room.py` there:
+modelled in code and lit in Blender (Cycles), with CC0 textures from Poly
+Haven. The walls and the floor are tiled pictures under a light map in half
+floats; the furniture is one mesh with one picture, light and all, as seen
+from where the player stands. The portal's light on all of it and its
+reflection in the floor are worked out in the shader.
 
 ## Sound
 

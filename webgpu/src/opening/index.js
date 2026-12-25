@@ -79,7 +79,7 @@ export function createOpening(ctx) {
   let scan = scanMake();
   const portal = createPortal({ parent: root });
   const surfaces = createSurfaces({ parent: room, portal });
-  const quiet = createQuietRoom({ parent: room, portal });
+  const quiet = createQuietRoom({ parent: room, portal, renderer, assets: ASSETS });
   const bill = createBill({ parent: root, url: new URL('bill.jpg', ASSETS).href, light: { center: portal.uniforms.center, at: uniform(new THREE.Vector3()) } });
   const grab = createGrab({ parent: root, toRoom, element: renderer.domElement });
   grab.camera = camera;
@@ -518,7 +518,8 @@ export function createOpening(ctx) {
     portal.dim = s.passthrough ? s.dim : 0;
     quiet.level.value = 1 - s.dim * 0.9;
     const lit = s.lit && !s.entered ? smooth((s.t - s.lit) / 0.5) : 0;
-    surfaces.light = lit;
+    quiet.update(dt, lit);
+    surfaces.light = quiet.visible && quiet.here ? 0 : lit; // that room has it in its own materials
     surfaces.lightFrom(roomPoint(portal.uniforms.center.value, _a), _b.copy(portal.uniforms.normal.value).transformDirection(roomInv));
     bill.lamp.glow.value = lit * clamp(1.6 - 0.45 * bill.root.position.distanceTo(portal.place.center), 0.15, 1);
     if (s.lit) portal.update(s.t, dt, f.pixel ?? pixel(f));
@@ -578,6 +579,9 @@ export function createOpening(ctx) {
       const { gate } = ctx.options || {};
       bird = createBird({ gull, bill, portal, events, gate: gate ? (out) => entry.localToWorld(out.fromArray(gate)) : null });
     }).catch((err) => { console.warn('The opening goes on without its gull:', err); }),
+    // Where no session can show the real room, the quiet one is loaded now;
+    // else only if a session turns out to be without it.
+    Promise.resolve(navigator.xr?.isSessionSupported?.('immersive-ar')).catch(() => false).then((ar) => (ar ? null : quiet.load())),
   ]).then(async () => {
     // Shaders, for the renderer as it is now.
     const shown = [root, portal.group, portal.dimMesh, quiet.group, bill.root, gull?.object, surfaces.group].filter(Boolean).map((o) => [o, o.visible]);

@@ -218,6 +218,7 @@ export function createGrab({ parent, toRoom, element = null }) {
   element?.addEventListener('pointerdown', onDown);
   addEventListener('pointermove', onMove);
   addEventListener('pointerup', onUp);
+  addEventListener('pointercancel', onUp);
 
   // ---------- catching ----------
 
@@ -315,6 +316,7 @@ export function createGrab({ parent, toRoom, element = null }) {
       element?.removeEventListener('pointerdown', onDown);
       removeEventListener('pointermove', onMove);
       removeEventListener('pointerup', onUp);
+      removeEventListener('pointercancel', onUp);
       parent.remove(occluder);
       ball.dispose(); bone.dispose(); hidden.dispose();
       for (const { balls, bones } of drawn) { balls.dispose(); bones.dispose(); }

@@ -110,7 +110,7 @@ export function createSurfaces({ parent, portal }) {
     }
     if (whole.length) return;
     for (const s of scan.surfaces.values()) {
-      if (s.kind === 'floor' || s.polygon.length < 6) continue; // the floor is here already
+      if (s.kind === 'floor' || s.drawn === false || s.polygon.length < 6) continue; // the floor is here already
       if (s.kind === 'gap' || (s.kind === 'thing' && Math.abs(s.normal.y) < 0.5)) continue; // lies on a wall, which is drawn
       const outline = [];
       for (let i = 0; i < s.polygon.length; i += 2) outline.push(new THREE.Vector2(s.polygon[i], s.polygon[i + 1]));

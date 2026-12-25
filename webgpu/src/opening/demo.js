@@ -1,6 +1,7 @@
 // The opening on its own (demo.html), with a plain beach behind the portal.
 //   ?gpu=webgl     three's WebGL2 backend (always used inside a headset here)
 //   ?wall=0        as if the room had no free wall: the portal opens in the air
+//   ?gate=x,y,z    a window in the world behind, for the gull to come in by
 //   ?clock=hand    the page draws only when window.demo.step(seconds) asks (tests)
 import * as THREE from 'three/webgpu';
 import { Fn, abs, cameraPosition, exp, float, max, mix, normalize, positionWorld, sin, smoothstep, vec3 } from 'three/tsl';
@@ -80,7 +81,8 @@ const log = [];
 const note = (name) => (info) => { log.push([name, +(clock.t - clock.started).toFixed(2), info && (info.source || info.how || info.fromHand)]); };
 const clock = { t: 0, started: 0, last: 0 };
 const opening = createOpening({
-  renderer, scene, rig, camera, listener, platform: inHeadset ? 'headset' : 'flat', params, options: { wall: params.get('wall') !== '0' },
+  renderer, scene, rig, camera, listener, platform: inHeadset ? 'headset' : 'flat', params,
+  options: { wall: params.get('wall') !== '0', gate: params.get('gate')?.split(',').map(Number) },
   onPortal(info) {
     info.entry.updateWorldMatrix(true, false);
     info.entry.getWorldPosition(world.position);

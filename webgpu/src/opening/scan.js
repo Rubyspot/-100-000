@@ -147,7 +147,7 @@ export function createRoomScan({ toRoom }) {
       });
       version++;
     }
-    for (const key of meshes.keys()) if (!list.has(key)) { meshes.delete(key); version++; }
+    for (const key of meshes.keys()) if (typeof key === 'object' && !list.has(key)) { meshes.delete(key); version++; }
   }
 
   // Each frame while scanning. head: the eyes' pose in the room (Matrix4).
@@ -182,15 +182,19 @@ export function createRoomScan({ toRoom }) {
   }
 
   // A flat surface of the stand-in room: name, matrix (y = normal), polygon.
-  function addVirtual(name, matrix, polygon, label) {
+  // drawn false: known, but the ripple doesn't run over it.
+  function addVirtual(name, matrix, polygon, label, drawn = true) {
     const surface = measure({ matrix, polygon: Float32Array.from(polygon), label, changed: 0 });
     surface.kind = kindOf(label, Math.abs(surface.normal.y) < 0.4, surface.center.y);
     surface.virtual = true;
+    surface.drawn = drawn;
     surface.inverse = matrix.clone().invert();
     surfaces.set(name, surface);
     virtual.push(surface);
     version++;
   }
+  // Its furniture: { matrix, vertices, indices, label }, only to be drawn on.
+  function addMesh(name, mesh) { meshes.set(name, mesh); version++; }
   function castVirtual(from, dir) {
     let best = null, at = Infinity;
     for (const s of virtual) {
@@ -453,7 +457,7 @@ export function createRoomScan({ toRoom }) {
   }
 
   return {
-    surfaces, meshes, points, begin, end, update, addVirtual, pickWall, pickDesk,
+    surfaces, meshes, points, begin, end, update, addVirtual, addMesh, pickWall, pickDesk,
     get version() { return version; },
     get rays() { return sources.length || (virtual.length ? RAYS.length : 0); },
     // Has the headset's own room setup come in?
