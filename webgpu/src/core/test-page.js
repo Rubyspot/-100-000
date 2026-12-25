@@ -1,6 +1,6 @@
 // The shell's test page (webgpu/shell.html): every finished module, one at a
 // time, in one session, to check the scene switch, the XR session on each
-// headset and the frame rate. ?scene=lagoon|surf|video picks the first one;
+// headset and the frame rate. ?scene=lagoon|jetski|surf|video picks the first one;
 // the test options (src/options.js: ?fb, ?ffr, ?hz, ?gpu) apply.
 import * as THREE from 'three/webgpu';
 import { createShell } from './shell.js';
@@ -8,6 +8,7 @@ import { readOptions } from '../options.js';
 import { createLagoon } from '../water/lagoon.js';
 import { createVideo } from '../video/index.js';
 import { createSurf, SURF_FEATURES } from '../surf/index.js';
+import { createJetski } from '../jetski/index.js';
 
 const params = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
@@ -18,8 +19,9 @@ const shell = await createShell({ params, options: readOptions(params) });
 const { renderer, platform } = shell;
 shell.register('lagoon', createLagoon, ACES)
   .register('surf', (ctx) => Object.assign(createSurf(ctx), { features: SURF_FEATURES }), ACES)
+  .register('jetski', createJetski)
   .register('video', createVideo);
-const SCENES = ['lagoon', 'surf', 'video'];
+const SCENES = ['lagoon', 'jetski', 'surf', 'video'];
 const gpu = `${shell.isWebGPU ? 'WebGPU' : 'WebGL2'} · ${shell.pick.why} · ${platform}`;
 status(`${gpu} · loading…`);
 
@@ -93,6 +95,6 @@ shell.onFrame = (f) => {
       else if (!e.selecting) held.delete(k);
     }
   }
-  if (f.time % 1 < f.dt) $('hud').textContent = `${shell.fps.value.toFixed(0)} fps · ${shell.fps.ms.toFixed(1)} ms js · ${renderer.info.render.calls} calls · ${(renderer.info.render.triangles / 1000).toFixed(0)}k tris`;
+  if (f.time % 1 < f.dt) $('hud').textContent = `${shell.fps.value.toFixed(0)} fps · ${shell.fps.ms.toFixed(1)} ms js · ${renderer.info.render.drawCalls} draws · ${(renderer.info.render.triangles / 1000).toFixed(0)}k tris`;
 };
 window.__shell = shell;

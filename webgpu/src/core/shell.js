@@ -101,10 +101,16 @@ export async function createShell({ params = new URLSearchParams(location.search
     return e.loading;
   }
 
+  // Each world starts from the same rig and lens (a game may change both).
+  const lens = { near: camera.near, far: camera.far, fov: camera.fov };
   function resetRig() {
     rig.position.set(0, renderer.xr.isPresenting && !floorSpace ? EYE_HEIGHT : 0, 0);
     rig.quaternion.identity();
     rig.scale.set(1, 1, 1);
+    if (camera.near !== lens.near || camera.far !== lens.far || camera.fov !== lens.fov) {
+      Object.assign(camera, lens);
+      camera.updateProjectionMatrix();
+    }
   }
 
   // Shows module id's world and starts it (shared modules keep running).
