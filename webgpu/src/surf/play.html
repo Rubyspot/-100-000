@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!-- The surf game on its own, for testing on a headset or a screen. The shell
+     runs the same module inside the whole experience. URLs below are from the
+     site's root, as on webgpu/index.html. -->
+<base href="../../../">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Surf with Jane · WebGPU</title>
+<style>
+  @font-face { font-family: Fredoka; font-weight: 700; src: url(./jetski/assets/fonts/fredoka-latin-700-normal.woff2) format("woff2"); }
+  @font-face { font-family: Fredoka; font-weight: 600; src: url(./jetski/assets/fonts/fredoka-latin-600-normal.woff2) format("woff2"); }
+  html, body { height: 100%; margin: 0; background: #0b3a4a; color: #fff6e0; font: 600 16px/1.45 Fredoka, system-ui, sans-serif; overflow: hidden; }
+  canvas { display: block; position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; }
+  #ui { position: fixed; left: 16px; bottom: 16px; right: 16px; display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; pointer-events: none; }
+  .card { pointer-events: auto; background: rgba(42,16,48,.88); border: 4px solid #ff4fa3; border-radius: 22px; box-shadow: 0 0 0 3px #2a1030, 6px 8px 0 #ffd23f; padding: 14px 18px; max-width: 30rem; }
+  h1 { margin: 0 0 6px; font-size: 1.7rem; color: #ffd23f; text-shadow: 2px 2px 0 #ff4fa3; }
+  p { margin: 4px 0; font-size: .9rem; color: #e7c9dc; }
+  button { font: inherit; font-weight: 700; border: 3px solid #2a1030; border-radius: 999px; padding: 10px 18px; cursor: pointer; background: #ffd23f; color: #2a1030; font-size: 1.05rem; margin-top: 8px; }
+  button:disabled { opacity: .45; cursor: default; }
+  #status { font-variant-numeric: tabular-nums; font-size: .8rem; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "./webgpu/vendor/three/three.webgpu.js",
+    "three/webgpu": "./webgpu/vendor/three/three.webgpu.js",
+    "three/tsl": "./webgpu/vendor/three/three.tsl.js",
+    "three/addons/": "./vendor/addons/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="ui">
+  <div class="card" id="card">
+    <h1>Surf with Jane</h1>
+    <p>Paddle: pull your hands (or controllers) back through the water in front of you, one then the other. When the wave has you, push both hands down to stand. Riding: one hand up and one down leans the board, one forward and one back turns it. Lean into your turns.</p>
+    <p>On a screen: ← → in turn to paddle, Space to stand, arrows to lean and turn, drag to look, 1 2 3 for the level, M for the menu.</p>
+    <button id="enter" disabled>Loading…</button>
+    <p id="status"></p>
+  </div>
+</div>
+<script type="module" src="./webgpu/src/surf/play.js"></script>
+</body>
+</html>
