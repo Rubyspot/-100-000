@@ -30,7 +30,7 @@
 import * as THREE from 'three/webgpu';
 import {
   Fn, abs, cameraPosition, clamp, cos, cross, cubeTexture, dot, equirectUV, exp, float, frontFacing, fwidth, length,
-  max, min, mix, modelWorldMatrix, normalize, positionLocal, pow, reflect, refract, select, sin, smoothstep, texture,
+  log2, max, min, mix, modelWorldMatrix, normalize, positionLocal, pow, reflect, refract, select, sin, smoothstep, texture,
   uniform, vec2, vec3, vec4, varyingProperty,
 } from 'three/tsl';
 
@@ -61,58 +61,94 @@ export const SEA = {
 };
 
 // ---------- the detail normal map (tiling, made once) ----------
-// A sum of sinusoids with whole-number wave vectors, so it tiles; their
-// slopes become the normal. Alpha holds a noise for breaking up the foam.
-function makeDetailTexture(size) {
-  let seed = 11;
-  const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
-  const waves = [];
-  for (let i = 0; i < 34; i++) {
-    const a = rnd() * TAU;
-    const f = 2 + Math.floor(Math.pow(rnd(), 1.5) * (size >= 512 ? 40 : 26));
-    const kx = Math.round(Math.cos(a) * f), ky = Math.round(Math.sin(a) * f);
-    if (!kx && !ky) continue;
-    waves.push({ kx, ky, amp: 1 / Math.pow(Math.hypot(kx, ky), 1.4), ph: rnd() * TAU });
+// Random ripples from a wind-wave spectrum, turned into a height field by an
+// inverse FFT (so it tiles and looks like water, not like a few sine waves);
+// its slopes become the normal. Alpha holds a softer noise for the foam.
+function fft(re, im, n, stride, offset) {
+  // In place, radix 2, on n values spaced `stride` apart from `offset` (inverse; scaling left out).
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) {
+      const a = offset + i * stride, b = offset + j * stride;
+      let t = re[a]; re[a] = re[b]; re[b] = t;
+      t = im[a]; im[a] = im[b]; im[b] = t;
+    }
   }
-  const foam = [];
-  for (let i = 0; i < 14; i++) {
-    const a = rnd() * TAU, f = 3 + Math.floor(rnd() * 20);
-    foam.push({ kx: Math.round(Math.cos(a) * f), ky: Math.round(Math.sin(a) * f), ph: rnd() * TAU, amp: 1 / Math.sqrt(f) });
-  }
-  const n = size * size;
-  const sx = new Float32Array(n), sy = new Float32Array(n), fo = new Float32Array(n);
-  let maxS = 1e-6, maxF = 1e-6;
-  // Separable: cos(a + b) = cos a cos b - sin a sin b, with tables per row and column.
-  const cu = new Float32Array(size), su = new Float32Array(size), cv = new Float32Array(size), sv = new Float32Array(size);
-  for (const w of waves) {
-    for (let x = 0; x < size; x++) { const t = TAU * w.kx * x / size + w.ph; cu[x] = Math.cos(t); su[x] = Math.sin(t); }
-    for (let y = 0; y < size; y++) { const t = TAU * w.ky * y / size; cv[y] = Math.cos(t); sv[y] = Math.sin(t); }
-    const gx = w.amp * TAU * w.kx, gy = w.amp * TAU * w.ky;
-    for (let y = 0; y < size; y++) {
-      const row = y * size;
-      for (let x = 0; x < size; x++) {
-        const c = cu[x] * cv[y] - su[x] * sv[y];
-        sx[row + x] += c * gx; sy[row + x] += c * gy;
+  for (let len = 2; len <= n; len <<= 1) {
+    const ang = TAU / len, wr = Math.cos(ang), wi = Math.sin(ang);
+    for (let i = 0; i < n; i += len) {
+      let cr = 1, ci = 0;
+      for (let k = 0; k < len / 2; k++) {
+        const a = offset + (i + k) * stride, b = offset + (i + k + len / 2) * stride;
+        const xr = re[b] * cr - im[b] * ci, xi = re[b] * ci + im[b] * cr;
+        re[b] = re[a] - xr; im[b] = im[a] - xi;
+        re[a] += xr; im[a] += xi;
+        const nr = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = nr;
       }
     }
   }
-  for (const w of foam) {
-    for (let x = 0; x < size; x++) { const t = TAU * w.kx * x / size + w.ph; cu[x] = Math.cos(t); su[x] = Math.sin(t); }
-    for (let y = 0; y < size; y++) { const t = TAU * w.ky * y / size; cv[y] = Math.cos(t); sv[y] = Math.sin(t); }
-    for (let y = 0; y < size; y++) {
-      const row = y * size;
-      for (let x = 0; x < size; x++) fo[row + x] += (su[x] * cv[y] + cu[x] * sv[y]) * w.amp;
+}
+function ifft2(re, im, n) {
+  for (let y = 0; y < n; y++) fft(re, im, n, 1, y * n);
+  for (let x = 0; x < n; x++) fft(re, im, n, n, x);
+}
+const DETAIL = new Map();
+function makeDetailTexture(size) {
+  if (DETAIL.has(size)) return DETAIL.get(size);
+  let seed = 20261225;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+  const gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-12)) * Math.cos(TAU * rnd());
+  const n = size, nn = n * n;
+  const hr = new Float64Array(nn), hi = new Float64Array(nn);
+  const fr = new Float64Array(nn), fi = new Float64Array(nn);
+  const kMax = n * 0.2;
+  const wind = 0.5;
+  for (let y = 0; y < n; y++) {
+    const ky = y < n / 2 ? y : y - n;
+    for (let x = 0; x < n; x++) {
+      const kx = x < n / 2 ? x : x - n;
+      const k = Math.hypot(kx, ky);
+      const i = y * n + x;
+      if (k < 1) continue;
+      // Ripples: a k^-3.5 tail between soft edges, a little stronger along the wind.
+      const dir = Math.cos(Math.atan2(ky, kx) - wind);
+      const P = Math.pow(k, -3.5) * Math.exp(-Math.pow(3 / k, 2)) * Math.exp(-Math.pow(k / kMax, 2)) * (0.55 + 0.45 * dir * dir);
+      const a = Math.sqrt(P);
+      hr[i] = gauss() * a; hi[i] = gauss() * a;
+      // Foam noise: soft blobs a few to twenty across the tile.
+      const F = k < 2 ? 0 : Math.pow(k, -2.2) * Math.exp(-Math.pow(k / 24, 2));
+      fr[i] = gauss() * Math.sqrt(F); fi[i] = gauss() * Math.sqrt(F);
     }
   }
-  for (let i = 0; i < n; i++) { maxS = Math.max(maxS, Math.abs(sx[i]), Math.abs(sy[i])); maxF = Math.max(maxF, Math.abs(fo[i])); }
-  const data = new Uint8Array(n * 4);
-  for (let i = 0; i < n; i++) {
-    const nx = -sx[i] / maxS * 0.8, ny = -sy[i] / maxS * 0.8;
+  // Slopes: i*k*H, for x and y.
+  const sxr = new Float64Array(nn), sxi = new Float64Array(nn), syr = new Float64Array(nn), syi = new Float64Array(nn);
+  for (let y = 0; y < n; y++) {
+    const ky = TAU * (y < n / 2 ? y : y - n);
+    for (let x = 0; x < n; x++) {
+      const kx = TAU * (x < n / 2 ? x : x - n);
+      const i = y * n + x;
+      sxr[i] = -kx * hi[i]; sxi[i] = kx * hr[i];
+      syr[i] = -ky * hi[i]; syi[i] = ky * hr[i];
+    }
+  }
+  ifft2(sxr, sxi, n); ifft2(syr, syi, n); ifft2(fr, fi, n);
+  let maxS = 1e-9, minF = Infinity, maxF = -Infinity;
+  for (let i = 0; i < nn; i++) {
+    maxS = Math.max(maxS, Math.abs(sxr[i]), Math.abs(syr[i]));
+    minF = Math.min(minF, fr[i]); maxF = Math.max(maxF, fr[i]);
+  }
+  // Slopes scaled so the steepest ripple tilts the normal by about 40°.
+  const scale = 0.85 / maxS * 2.2;
+  const data = new Uint8Array(nn * 4);
+  for (let i = 0; i < nn; i++) {
+    const nx = THREE.MathUtils.clamp(-sxr[i] * scale, -1.6, 1.6), ny = THREE.MathUtils.clamp(-syr[i] * scale, -1.6, 1.6);
     const l = Math.hypot(nx, ny, 1);
     data[i * 4] = Math.round((nx / l * 0.5 + 0.5) * 255);
     data[i * 4 + 1] = Math.round((ny / l * 0.5 + 0.5) * 255);
     data[i * 4 + 2] = Math.round((1 / l * 0.5 + 0.5) * 255);
-    data[i * 4 + 3] = Math.round((fo[i] / maxF * 0.5 + 0.5) * 255);
+    data[i * 4 + 3] = Math.round((fr[i] - minF) / (maxF - minF) * 255);
   }
   const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
@@ -122,6 +158,7 @@ function makeDetailTexture(size) {
   tex.anisotropy = 4;
   tex.colorSpace = THREE.NoColorSpace;
   tex.needsUpdate = true;
+  DETAIL.set(size, tex);
   return tex;
 }
 
@@ -179,7 +216,7 @@ function waveList({ swells = [], chop = null } = {}, max) {
       const L = peak * Math.pow(0.7, i);
       const a = base + (i % 2 ? 1 : -1) * (0.3 + 0.21 * i);
       const k = TAU / L;
-      out.push({ dx: Math.cos(a), dz: Math.sin(a), k, L, omega: Math.sqrt(G * k), amp: 0.017 * L * scale, steep: 0.4, phase: 0.6 + i * 2.39 });
+      out.push({ dx: Math.cos(a), dz: Math.sin(a), k, L, omega: Math.sqrt(G * k), amp: 0.017 * L * scale, steep: 0.4, phase: 0.6 + i * 2.39, chop: true });
     }
   }
   return out;
@@ -254,7 +291,7 @@ export function createWater({
   const uAmpSum = uniform(1);       // sum of amplitudes, for the wave-top light
   const uLevel = uniform(level);
 
-  // Per wave: A = (dirX, dirZ, k, 0), B = (amplitude, Q, phase now, wavelength).
+  // Per wave: A = (dirX, dirZ, k, 1 for chop), B = (amplitude, Q, phase now, wavelength).
   const wavesA = Array.from({ length: MAX }, () => uniform(new THREE.Vector4()));
   const wavesB = Array.from({ length: MAX }, () => uniform(new THREE.Vector4()));
   let cur = [];      // what is drawn now (CPU copy)
@@ -268,7 +305,7 @@ export function createWater({
       if (!w || w.amp <= 0) { wavesA[i].value.set(1, 0, 1, 0); wavesB[i].value.set(0, 0, 0, 1); continue; }
       // The phase is wrapped here in double precision, so long sessions don't jitter.
       const ph = (((w.phase - w.omega * time) % TAU) + TAU) % TAU;
-      wavesA[i].value.set(w.dx, w.dz, w.k, 0);
+      wavesA[i].value.set(w.dx, w.dz, w.k, w.chop ? 1 : 0);
       wavesB[i].value.set(w.amp, w.q, ph, w.L);
       sum += w.amp;
     }
@@ -320,6 +357,7 @@ export function createWater({
   if (wake && !wakeJs) warnOnce('the wake has no js twin; heightAt leaves out its height');
 
   const bedRect = seabed ? rectU(seabed.rect) : null;
+  const bedTexels = seabed ? (seabed.albedo?.image?.width ?? 1024) / (seabed.rect[2] - seabed.rect[0]) : 1;
   const uBedRange = uniform(new THREE.Vector2(...(seabed?.heightRange ?? [-60, 0])));
   const bedY = seabed
     ? (xz) => { const c = mapUV(xz, bedRect); return select(inside(c), mix(uBedRange.x, uBedRange.y, texture(seabed.height, c, 0).r), uBedRange.x); }
@@ -376,14 +414,17 @@ export function createWater({
   })();
 
   // ---------- caustics ----------
-  // Bright thin lines where three warped wave trains cancel, at two scales.
+  // Bright thin lines where three warped wave trains, 120° apart at odd
+  // frequencies, cancel out; two scales, so it never looks like a lattice.
+  const D = [0.29, 2.38, 4.48].map((a) => [Math.cos(a), Math.sin(a)]);
+  const along = (q, d) => q.x.mul(d[0]).add(q.y.mul(d[1]));
   const band = (q, t) => {
-    const w1 = sin(q.x.mul(1.3).add(sin(q.y.mul(1.7).add(t.mul(0.9))).mul(1.2)).add(t.mul(0.6)));
-    const w2 = sin(q.y.mul(1.1).add(sin(q.x.mul(1.5).sub(t.mul(0.7))).mul(1.3)).sub(t.mul(0.5)));
-    const w3 = sin(q.x.add(q.y).mul(0.8).add(sin(q.x.sub(q.y).mul(1.2).add(t.mul(0.8)))).add(t.mul(0.4)));
+    const w1 = sin(along(q, D[0]).add(sin(along(q, D[1]).mul(1.37).add(t.mul(0.9))).mul(1.6)).add(t.mul(0.6)));
+    const w2 = sin(along(q, D[1]).mul(1.13).add(sin(along(q, D[2]).mul(1.21).sub(t.mul(0.7))).mul(1.6)).sub(t.mul(0.5)));
+    const w3 = sin(along(q, D[2]).mul(0.87).add(sin(along(q, D[0]).mul(1.53).add(t.mul(0.8))).mul(1.6)).add(t.mul(0.4)));
     return pow(float(1).sub(abs(w1.add(w2).add(w3).div(3))), 8);
   };
-  const caustics = (xz, t) => band(xz.mul(1.7), t).mul(0.7).add(band(xz.mul(2.9).add(vec2(3.1, 1.7)), t.mul(1.13)).mul(0.5)).mul(1.5);
+  const caustics = (xz, t) => band(xz.mul(1.6), t).mul(0.7).add(band(xz.mul(2.7).add(vec2(3.1, 1.7)), t.mul(1.13)).mul(0.5)).mul(1.5);
 
   // ---------- sky ----------
   const env = sky.envMap ?? null;
@@ -405,11 +446,14 @@ export function createWater({
     // The swell's normal and squeeze at this pixel, from the same waves; a
     // wave fades where a pixel covers more than a quarter of it.
     const foot = max(length(fwidth(p0)), 1e-4);
+    // Gusts: patches tens of metres wide where the chop and ripples are
+    // stronger or weaker (shading only), so the sea doesn't look regular.
+    const gust = smoothstep(0.2, 0.85, texture(detailTex, p0.mul(0.0045).add(vec2(uTime.mul(0.0021), uTime.mul(0.0013)))).a).mul(0.95).add(0.45);
     let cx = float(0), cz = float(0), sxx = float(0), szz = float(0), sxz = float(0);
     for (let i = 0; i < MAX; i++) {
       const A = wavesA[i], B = wavesB[i];
       const keep = float(1).sub(smoothstep(B.w.mul(0.25), B.w.mul(0.5), foot));
-      const ka = A.z.mul(B.x).mul(vCalm).mul(keep);
+      const ka = A.z.mul(B.x).mul(vCalm).mul(keep).mul(mix(float(1), gust, A.w));
       const th = A.z.mul(A.x.mul(p0.x).add(A.y.mul(p0.y))).add(B.z);
       const kc = ka.mul(cos(th)), qks = B.y.mul(ka).mul(sin(th));
       cx = cx.add(A.x.mul(kc));
@@ -424,7 +468,7 @@ export function createWater({
     const squeeze = float(1).sub(sxx).mul(float(1).sub(szz)).sub(sxz.mul(sxz));
 
     // Ripples on top, faded with distance (the mips flatten them too).
-    const ripple = float(1).sub(smoothstep(25, 220, dist)).mul(uDetail);
+    const ripple = float(1).sub(smoothstep(25, 220, dist)).mul(uDetail).mul(gust);
     const s1 = P.xz.mul(0.125).add(vec2(uTime.mul(0.019), uTime.mul(0.011)));
     const s2 = P.xz.mul(0.34).add(vec2(uTime.mul(-0.013), uTime.mul(0.027)));
     const d1 = texture(detailTex, s1).xyz.mul(2).sub(1);
@@ -455,12 +499,15 @@ export function createWater({
     const hit = P.add(T.mul(path));
     let bedColor;
     if (seabed) {
+      // Mip level from the pixel's size on the surface: the refracted ray
+      // wobbles from pixel to pixel, so the texture's own choice would speckle.
       const c = mapUV(hit.xz, bedRect);
-      bedColor = select(inside(c), texture(seabed.albedo, c).rgb, vec3(0.45, 0.42, 0.36));
+      const lodBed = max(log2(foot.mul(bedTexels)), 0);
+      bedColor = select(inside(c), texture(seabed.albedo, c, lodBed).rgb, vec3(0.45, 0.42, 0.36));
     } else {
       bedColor = vec3(0.45, 0.42, 0.36);
     }
-    const caust = caustics(hit.xz, uTime).mul(exp(bedDepth.mul(-0.13))).mul(smoothstep(0.03, 0.7, bedDepth));
+    const caust = caustics(hit.xz, uTime).mul(exp(bedDepth.mul(-0.13))).mul(smoothstep(0.03, 0.7, bedDepth)).mul(float(1).sub(smoothstep(0.12, 0.5, foot)));
     const bedLit = bedColor.mul(sunIn.mul(float(1).add(caust.mul(2.2))).add(ambient));
     const trans = exp(uAbsorb.mul(path.add(bedDepth.mul(0.6))).negate());
     const scatter = mix(uShallow, uDeep, clamp(path.div(16), 0, 1)).mul(sunIn.mul(0.5).add(ambient.mul(0.9)));
@@ -640,7 +687,6 @@ export function createWater({
     dispose() {
       geometry.dispose();
       material.dispose();
-      detailTex.dispose();
     },
   };
 }

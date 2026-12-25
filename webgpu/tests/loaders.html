@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>loaders test</title>
+<script type="importmap">
+{ "imports": {
+  "three": "../vendor/three/three.webgpu.js",
+  "three/webgpu": "../vendor/three/three.webgpu.js",
+  "three/tsl": "../vendor/three/three.tsl.js",
+  "three/addons/": "../vendor/three/addons/"
+} }
+</script>
+</head>
+<body>
+<pre id="out">running…</pre>
+<script type="module">
+// Checks the shared loaders: the Basis transcoder starts, KTX2 sees the
+// renderer's formats, and a Meshopt GLB (tests/fixtures, made by
+// gltf-transform meshopt) decodes. ?gpu=webgl tries the WebGL2 backend.
+import * as THREE from 'three/webgpu';
+import { gltfLoader, ktx2Loader, dracoLoader } from '../src/core/loaders.js';
+const out = document.getElementById('out');
+const log = [];
+try {
+  const renderer = new THREE.WebGPURenderer({ forceWebGL: new URLSearchParams(location.search).get('gpu') === 'webgl' });
+  await renderer.init();
+  log.push(`backend ${renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL2'}`);
+  const k = ktx2Loader(renderer);
+  await k.init();
+  log.push(`ktx2 ok, formats ${JSON.stringify(k.workerConfig)}`);
+  log.push(`same loader: ${ktx2Loader(renderer) === k}`);
+  const fixture = new URL('./fixtures/bill-meshopt.glb', import.meta.url).href;
+  const gltf = await gltfLoader(renderer).loadAsync(fixture);
+  let tris = 0;
+  gltf.scene.traverse((o) => { if (o.isMesh) tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3; });
+  log.push(`meshopt glb ok, ${tris} triangles`);
+  await dracoLoader().preload();
+  log.push('draco decoder ok');
+  window.__done = 'ok';
+} catch (e) {
+  log.push(`ERROR ${e.message || e}`);
+  window.__done = 'error';
+}
+out.textContent = log.join('\n');
+</script>
+</body>
+</html>
