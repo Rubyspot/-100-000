@@ -14,16 +14,19 @@
 //   while the stand-in still uses them;
 // - compileAsync makes everything the session will need: for the headset's
 //   two eyes, and also what is hidden or out of view (prepareAhead below);
+// - draw(scene, camera), what the shell shows a frame with: three's render, or
+//   with ?direct=1 straight into the headset's layer (direct.js);
 // - shims for depth sensing, which three r187's WebGPU XR doesn't have.
 import * as THREE from 'three/webgpu';
 import { createRenderer } from '@sparkjsdev/radix';
 import { pickBackend } from '../backend.js';
 import { installGlslPorts } from '../glsl-ports.js';
 import { completeWebGPUSessions } from './xr-webgpu.js';
+import { createDirect } from './direct.js';
 
 const xrScale = { value: 0.8 };
 
-export async function createShellRenderer({ params, fb = 0.8, ffr = 1, antialias = false, multiview = false }) {
+export async function createShellRenderer({ params, fb = 0.8, ffr = 1, antialias = false, multiview = false, straight = false }) {
   const pick = await pickBackend(params);
   const canvas = document.createElement('canvas');
   if (pick.backend === 'webgpu-gl') {
@@ -64,10 +67,12 @@ export async function createShellRenderer({ params, fb = 0.8, ffr = 1, antialias
   }
   completeWebGPUSessions(renderer);
   if (pick.xrModes.length) withHeadset.add(renderer);
-  prepareAhead(renderer);
+  const direct = straight ? createDirect(renderer, { headset: withHeadset.has(renderer) }) : null;
+  prepareAhead(renderer, direct);
   renderer.xr.getDepthSensingMesh ??= () => null;
   renderer.xr.hasDepthSensing ??= () => false;
-  return { renderer, pick, isWebGPU };
+  const draw = direct ? direct.draw : (scene, camera) => renderer.render(scene, camera);
+  return { renderer, pick, isWebGPU, draw };
 }
 
 // Makes renderer.compileAsync(object, camera, scene) prepare all that the
@@ -79,16 +84,22 @@ export async function createShellRenderer({ params, fb = 0.8, ffr = 1, antialias
 // - one call after the other: two at a time get in each other's way in r187;
 // - during a session (the games load while the player is with Jane), for the
 //   buffer three draws in and not for the headset's layer, which it leaves
-//   set between two frames.
-function prepareAhead(renderer) {
-  const compile = renderer.compileAsync.bind(renderer), begin = renderer._beginPreCompile;
+//   set between two frames;
+// - with ?direct=1, the way direct.js draws.
+function prepareAhead(renderer, direct) {
+  const compile = renderer.compileAsync.bind(renderer), { _beginPreCompile: begin, _finishPreCompile: finish } = renderer;
   // It works in slices between the frames and puts back the target it found at
   // first. In a session that was the headset's layer: if the session ends
   // meanwhile, the page and the next session would be drawn into the old
   // layer, so nowhere. null is the output, whichever it is by then.
   renderer._beginPreCompile = function (state) {
     if (state.useFrameBufferTarget) state.outputRenderTarget = null;
+    direct?.enter();
     begin.call(this, state);
+  };
+  renderer._finishPreCompile = function () {
+    finish.call(this);
+    direct?.leave();
   };
   let last = Promise.resolve();
   renderer.compileAsync = (object, camera, ...more) => {
@@ -103,12 +114,14 @@ function prepareAhead(renderer) {
       };
       see(object, true);
       if (renderer.getRenderTarget() === renderer.getOutputRenderTarget()) renderer.setRenderTarget(null);
+      direct?.enter(more[0] ?? object);
       const made = compile(object, forSession(renderer, camera), ...more);
+      direct?.leave();
       for (const [o, visible, culled] of was) { o.visible = visible; o.frustumCulled = culled; }
       return made;
     };
     const done = last.then(run);
-    last = done.catch(() => {});
+    last = done.catch(() => direct?.reset());
     return done;
   };
 }

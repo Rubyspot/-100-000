@@ -11,10 +11,13 @@
 //      and back to her after each, with the video too
 //
 // Test options: ?from=room|video|jetski|surf skips ahead; ?wall=0 (no wall
-// for the portal); ?music=0..1; ?hud=1; ?gpu=webgpu|webgl and the other
-// shell options (src/options.js); the room's splat options (src/room/).
+// for the portal); ?music=0..1; ?hud=1 (frame rates; after a headset session
+// a table of them by part: core/frame-log.js); ?gpu=webgpu|webgl and the other
+// shell options (src/options.js); ?direct=1 (no copy of the whole picture:
+// core/direct.js); the room's splat options (src/room/).
 import * as THREE from 'three/webgpu';
 import { createShell } from '../core/shell.js';
+import { createFrameLog, showRuns } from '../core/frame-log.js';
 import { readOptions } from '../options.js';
 import { createOpening } from '../opening/index.js';
 import { createRoom } from '../room/index.js';
@@ -32,7 +35,7 @@ const FROM = ['room', 'video', 'jetski', 'surf'].includes(params.get('from')) ? 
 
 const shell = await createShell({ params, options: readOptions(params) });
 const { renderer, scene, rig, camera, platform } = shell;
-const gpu = `${shell.isWebGPU ? 'WebGPU' : 'WebGL2'} · ${shell.pick.why}`;
+const gpu = `${shell.backend} · ${shell.pick.why}`;
 $('gpu').textContent = gpu;
 $('gpu').hidden = false;
 
@@ -211,8 +214,26 @@ function turnToJane(dt) {
   if (gaze.k === 1 && flow.phase === 'room') gaze.k = 2;
 }
 
+// ---------- frame rates (?hud=1) ----------
+const showLog = () => showRuns($('runs'), shell);
+const frameLog = params.has('hud') ? createFrameLog(shell.backend, showLog) : null;
+if (frameLog) showLog(); // the runs before
+const OPENING_PARTS = {
+  wait: 'Room scan', scan: 'Room scan', gather: 'Room scan', open: 'Portal opens', fall: 'The bill falls',
+  held: 'The seagull takes it', taken: 'The seagull takes it', flight: 'Through the portal',
+};
+function partOn() {
+  const { phase } = flow;
+  if (phase === 'opening') return OPENING_PARTS[opening.phase];
+  if (phase === 'room') return "Jane's room";
+  if (phase === 'video') return '180 video';
+  if (phase === 'jetski' || phase === 'surf') return shell.current !== phase ? 'A game loads' : phase === 'surf' ? 'Surf' : 'Jetski';
+  return null;
+}
+
 // ---------- each frame ----------
 shell.onFrame = (f) => {
+  frameLog?.frame(partOn(), f, shell.fps.js);
   music.update(f.dt);
   if (flow.skipAt && f.time > flow.skipAt) { flow.skipAt = 0; opening.skip(); }
   const inShell = shell.current === null;
@@ -223,7 +244,7 @@ shell.onFrame = (f) => {
   if (!xr && inShell && gaze.k < 2 && flow.entered && (flow.phase === 'opening' || flow.phase === 'room')) turnToJane(f.dt);
   if (inShell && host) host.update(f);
   if (params.has('hud') && f.time % 1 < f.dt) {
-    $('hud').hidden = false;
+    $('hud').hidden = !$('ui').hidden; // not over the start page's table
     $('hud').textContent = `${shell.fps.value.toFixed(0)} fps · ${shell.fps.ms.toFixed(1)} ms js · ${shell.fps.draws} draws · ${(shell.fps.tris / 1000).toFixed(0)}k tris · ${flow.phase}`;
   }
 };

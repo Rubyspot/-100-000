@@ -1,7 +1,7 @@
 // The shell's test page (webgpu/shell.html): every finished module, one at a
 // time, in one session, to check the scene switch, the XR session on each
 // headset and the frame rate. ?scene=lagoon|jetski|surf|video picks the first one;
-// the test options (src/options.js: ?fb, ?ffr, ?hz, ?gpu) apply.
+// the test options (src/options.js: ?fb, ?ffr, ?hz, ?gpu; ?direct=1) apply.
 import * as THREE from 'three/webgpu';
 import { createShell } from './shell.js';
 import { readOptions } from '../options.js';
@@ -22,7 +22,7 @@ shell.register('lagoon', createLagoon, ACES)
   .register('jetski', createJetski)
   .register('video', createVideo);
 const SCENES = ['lagoon', 'jetski', 'surf', 'video'];
-const gpu = `${shell.isWebGPU ? 'WebGPU' : 'WebGL2'} · ${shell.pick.why} · ${platform}`;
+const gpu = `${shell.backend} · ${shell.pick.why} · ${platform}`;
 status(`${gpu} · loading…`);
 
 for (const id of SCENES) $('scene').add(new Option(id, id));

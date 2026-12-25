@@ -17,6 +17,7 @@
 // shell.onExit(id, result) tells the page.
 import * as THREE from 'three/webgpu';
 import { createShellRenderer } from './renderer.js';
+import { setToneMapping } from './direct.js';
 import { detectPlatform, startSession, setRefreshRate, EYE_HEIGHT } from './xr.js';
 import { createInput } from './input.js';
 import { gltfLoader, ktx2Loader } from './loaders.js';
@@ -31,8 +32,9 @@ export const BUDGETS = {
 };
 
 export async function createShell({ params = new URLSearchParams(location.search), options = {}, modules = {}, mount = document.body } = {}) {
-  const { renderer, pick, isWebGPU } = await createShellRenderer({
-    params, fb: +(options.fb ?? 0.8), ffr: +(options.ffr ?? 1), multiview: options.multiview === '1',
+  const direct = params.get('direct') === '1'; // straight into the headset's layer: direct.js
+  const { renderer, pick, isWebGPU, draw } = await createShellRenderer({
+    params, fb: +(options.fb ?? 0.8), ffr: +(options.ffr ?? 1), multiview: options.multiview === '1', straight: direct,
   });
   const platform = detectPlatform(pick);
   mount.prepend(renderer.domElement);
@@ -64,7 +66,8 @@ export async function createShell({ params = new URLSearchParams(location.search
   // ---------- modules ----------
   const entries = new Map();
   const shell = {
-    ctx, renderer, scene, camera, rig, listener, input, pick, platform, isWebGPU,
+    ctx, renderer, scene, camera, rig, listener, input, pick, platform, isWebGPU, direct,
+    backend: `${isWebGPU ? 'WebGPU' : 'WebGL2'}${direct ? ' direct' : ''}`, // for the pages to show
     onExit: null,        // (id, result) after a module exits
     onFrame: null,       // (f) each frame, before the modules
     get current() { return current; },
@@ -99,6 +102,7 @@ export async function createShell({ params = new URLSearchParams(location.search
     e.loading ??= (async () => {
       const own = { ...ctx, onExit: (result) => exitFrom(id, result) };
       e.inst = e.factory(own);
+      if (e.inst.scene) setToneMapping(e.inst.scene, e.look.toneMapping); // before it makes its shaders
       await e.inst.ready;
       return e.inst;
     })();
@@ -246,7 +250,7 @@ export async function createShell({ params = new URLSearchParams(location.search
   const f = { time: 0, dt: 0, frame: null, ref: null, session: null, head: camera, input: input.state };
   shell.frame = f;
   let last = null;
-  const fps = { frames: 0, since: 0, value: 0, ms: 0, msSum: 0, draws: 0, tris: 0 }; // draws, tris: the last frame's
+  const fps = { frames: 0, since: 0, value: 0, ms: 0, msSum: 0, js: 0, draws: 0, tris: 0 }; // js (ms), draws, tris: the last frame's
   shell.fps = fps;
   const STEP = +(params.get('step') || 0); // fixed clock for headless tests
 
@@ -282,12 +286,13 @@ export async function createShell({ params = new URLSearchParams(location.search
       const m = entries.get(id).inst;
       if ((m.scene ?? scene) === world) m.update(f);
     }
-    renderer.render(world, camera);
+    draw(world, camera);
     // three resets its counters at the start of each frame: keep this one's.
     fps.draws = renderer.info.render.drawCalls;
     fps.tris = renderer.info.render.triangles;
     fps.frames++;
-    fps.msSum += performance.now() - a;
+    fps.js = performance.now() - a;
+    fps.msSum += fps.js;
     if (time - fps.since >= 1) {
       fps.value = fps.frames / (time - fps.since);
       fps.ms = fps.msSum / fps.frames;

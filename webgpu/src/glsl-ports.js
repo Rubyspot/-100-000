@@ -58,6 +58,11 @@ function makePort(material, p) {
   const rgb = p.raw ? toLinear(out.color) : out.color;
   nm.colorNode = vec4(rgb, out.alpha ?? float(1));
   if (out.depth) nm.depthNode = out.depth;
+  // three reads an object's uniforms and textures again only after a change it
+  // can see, and it can't see into a ShaderMaterial's. A node on the material
+  // makes it read them every frame. (Without it the video stayed black on a
+  // computer's screen, where its half sphere never moves.)
+  material._port = nm.colorNode;
   return nm;
 }
 
