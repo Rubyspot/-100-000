@@ -184,9 +184,7 @@ def eye(side):
     for i in range(nr):
         for j in range(ns):
             j2 = (j + 1) % ns
-            q = [idx[i, j], idx[i, j2], idx[i + 1, j2], idx[i + 1, j]]
-            if side > 0:
-                q = q[::-1]
+            q = [idx[i, j], idx[i, j2], idx[i + 1, j2], idx[i + 1, j]][::-1]   # (e1, e2, pole) is right-handed on both sides
             body.face([a for a, _ in q], [b for _, b in q])
 
 

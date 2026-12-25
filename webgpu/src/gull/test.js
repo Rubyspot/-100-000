@@ -84,10 +84,12 @@ addEventListener('pointermove', (e) => {
 renderer.domElement.addEventListener('wheel', (e) => { orbitDist = THREE.MathUtils.clamp(orbitDist * (1 + e.deltaY * 0.001), 0.25, 6); });
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 
+const headPos = new THREE.Vector3();
 function placeCamera() {
   if (renderer.xr.isPresenting) return;
   const v = $('view').value;
-  const c = demo ? gull.object.position : STILL;
+  let c = demo ? gull.object.position : STILL;
+  if (window.headOrbit) { c = headPos; gull.object.getObjectByName('head').getWorldPosition(c); }
   if (demo && v === 'orbit') { camera.position.set(0, 1.6, 0); camera.lookAt(0, 1.5, -1); return; }
   const off = { face: [0, 0.06, 0.42], side: [0.75, 0.05, 0], below: [0.05, -0.9, 0.2], above: [0, 1.1, -0.05] }[v];
   if (off) {

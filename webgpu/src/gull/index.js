@@ -27,7 +27,8 @@
 // (limited and eased); null looks along the flight, level, like a real bird
 // keeping its head steady while the body rocks.
 // Beak. gull.beak = 0..1 opens the jaw. gull.beakClick() opens and snaps it
-// shut with a clack and returns the seconds until the clack is heard.
+// shut with a clack and returns the seconds until the clack is heard;
+// beakClick({ level }) scales its loudness (1 = default).
 // gull.beakTip: an Object3D between the mandible tips (where a bill is held).
 // gull.hold(object) / gull.release().
 // Voice. gull.say('catch') "Catch, catch!", say('catch2') "Catch! Catch it!",
@@ -74,6 +75,7 @@ export function makeGull(ctx = {}, options = {}) {
   let beakParam = 0;
   let bones = {};
   const rest = {};          // bone -> rest local quaternion
+  const posed = {};         // bones that are turned by hand after the clips -> what the clips made of them
   const jawAxis = new THREE.Vector3(1, 0, 0), neckAxis = new THREE.Vector3(1, 0, 0);
   const headRestInModel = new THREE.Quaternion();
   let lookTarget = null;
@@ -111,6 +113,7 @@ export function makeGull(ctx = {}, options = {}) {
     });
     gull.materials.sort((a, b) => (a.name === 'GullBody' ? -1 : b.name === 'GullBody' ? 1 : 0));
     for (const [n, b] of Object.entries(bones)) rest[n] = b.quaternion.clone();
+    for (const n of ['neck', 'head', 'jaw']) posed[n] = bones[n].quaternion.clone();
     bones.beak_grip.add(beakTip);
     beakTip.position.set(0, -0.002, 0.004);
 
@@ -214,9 +217,9 @@ export function makeGull(ctx = {}, options = {}) {
   // click: jaw opens ~0.06 s then shuts; the clack is at the shut
   const CLICK_OPEN = 0.06, CLICK_SHUT = 0.035;
   let clickT = -1;
-  function beakClick() {
+  function beakClick({ level = 1 } = {}) {
     clickT = 0;
-    setTimeout(() => playOn(clickSrc, `click_${1 + ((Math.random() * 3) | 0)}`, 1, 0.95 + Math.random() * 0.1),
+    setTimeout(() => playOn(clickSrc, `click_${1 + ((Math.random() * 3) | 0)}`, 2.2 * level, 0.95 + Math.random() * 0.1),
       (CLICK_OPEN + CLICK_SHUT) * 1000);
     return CLICK_OPEN + CLICK_SHUT;
   }
@@ -246,7 +249,7 @@ export function makeGull(ctx = {}, options = {}) {
       if (auto !== undefined) gull.auto = auto;
       else if (!gull.clips[name].loop) oneShotUntil = now + gull.clips[name].duration;
     }
-    if (name === 'snap') setTimeout(() => playOn(clickSrc, 'snap', 1), gull.clips.snap.hit * 1000 / timeScale);
+    if (name === 'snap') setTimeout(() => playOn(clickSrc, 'snap', 2), gull.clips.snap.hit * 1000 / timeScale);
     return gull.clips[name].duration / timeScale;
   }
 
@@ -380,7 +383,11 @@ export function makeGull(ctx = {}, options = {}) {
     if (bodyAction && !gull.clips[bodyName].loop && !bodyAction.isRunning() && gull.auto && now >= oneShotUntil && bodyName !== 'perch') {
       play(gull.carrying ? 'carry' : 'fly', { fade: 0.3 });
     }
+    // The mixer writes a bone only when its clip's value changes, so what was
+    // turned by hand last time has to be put back first.
+    for (const n in posed) bones[n].quaternion.copy(posed[n]);
     mixer.update(dt);
+    for (const n in posed) posed[n].copy(bones[n].quaternion);
     // standing, a gull holds its neck up
     const pw = actions.perch.isRunning() ? actions.perch.getEffectiveWeight() : 0;
     if (pw > 0) bones.neck.quaternion.multiply(q1.setFromAxisAngle(neckAxis, -0.75 * pw));
@@ -401,6 +408,7 @@ export function makeGull(ctx = {}, options = {}) {
     voiceJaw = null; clickT = -1; beakParam = 0; lookTarget = null;
     oneShotUntil = 0; lastSwitch = -10; gull.auto = true; lastPhase = 0;
     for (const n of Object.keys(rest)) bones[n].quaternion.copy(rest[n]);
+    for (const n in posed) posed[n].copy(rest[n]);
     play('glide', { fade: 0 });
     play('look', { fade: 0 });
   }
