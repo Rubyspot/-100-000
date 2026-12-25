@@ -19,7 +19,7 @@ import { createSky, SUN_DIR, HAZE_COLOR } from './sky.js';
 import { createOcean } from './ocean.js';
 import { buildWorld, loadWorldTextures, YELLOW, RAMP_LEN } from './world.js';
 import { Craft, bumpCrafts } from './craft.js';
-import { loadJetski, makeJetski, makeGloves, makeJaneRider, makeSimpleRider, SEAT, JET_BLACK, JET_PINK } from './models.js';
+import { loadJetski, makeJetski, makeGloves, makeJaneRider, makeSimpleRider, SEAT, JET_BLACK } from './models.js';
 import { createWake, createSpray, createStreaks, createConfetti } from './effects.js';
 import { Sfx } from './sfx.js';
 import { createControls } from './controls.js';
@@ -111,7 +111,7 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
     scene.environment = sky.env;
 
     player.ski = makeJetski(YELLOW, sky.env, { riser: O.riser, below: O.below, ahead: O.ahead, accent: JET_BLACK });
-    jane.ski = makeJetski(JET_PINK, sky.env, { riser: 0, accent: 0xffffff }); // the stock bar: her scan's hands are at its height
+    jane.ski = makeJetski(JET_BLACK, sky.env, { riser: 0, accent: YELLOW }); // the stock bar: her scan's hands are at its height
     player.gloves = makeGloves(player.ski);
     scene.add(player.ski.root, jane.ski.root);
     eyeY = player.ski.eye.y;
