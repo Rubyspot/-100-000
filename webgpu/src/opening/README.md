@@ -12,8 +12,8 @@ renderer backend (three's WebGPU and WebGL2 both work).
 | +1.05 | The gull flies in from the far side with a $100 bill and lands on the rim. |
 | +0.55 | "Catch, catch!": a gust carries the bill over to the player. |
 | about 6.5 | **The bill falls**, slowly, 50 cm in front of the face, down to the belly (50 cm below the eyes) or 12 cm above the desk, whichever is higher. |
-| caught +0.6 | The gull flies over, hangs in front of the hand, clicks its beak twice, snaps the bill and tugs it out of the fingers. Not caught: it picks the bill out of the air before the lowest point. |
-| +0.95 | It turns round on the level, flies home, and **the player follows** through the portal (0.9 m/s over the room, 0.32 m/s through it). |
+| caught +0.6 | The gull flies over, hangs in front of the hand, clicks its beak twice, bites the bill by its nearest edge and tugs it out of the fingers (the paper twists between them). Not caught: it picks the bill out of the air before the lowest point. |
+| +0.95 | It backs off, turns round on the level with its wings in, flies home, and **the player follows** through the portal (0.9 m/s over the room, 0.32 m/s through it). |
 | about 22 | `onDone`: 1.35 m past the portal, standing still. |
 
 ## Using it

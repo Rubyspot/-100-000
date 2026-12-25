@@ -124,7 +124,7 @@ async function enter() {
 
 const byHand = params.get('clock') === 'hand';
 window.demo = {
-  THREE, renderer, scene, camera, rig, opening, world, log, begin, enter, clock, draw: true,
+  THREE, renderer, scene, camera, rig, opening, world, hands, log, begin, enter, clock, draw: true,
   // For tests: draws one frame `dt` seconds on.
   async step(dt) { frame((clock.last + dt) * 1000, null); },
 };

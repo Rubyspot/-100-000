@@ -6,19 +6,23 @@
 //             lands on the bottom of the portal's rim, facing the player
 //   drop()    opens its beak: a gust takes the bill
 //   fetch()   flies over to the bill, wherever the player's hand holds it or
-//             the air does, hangs in front of it, clicks its beak, snaps it,
-//             tugs it out of the fingers, turns round on the level and flies
-//             home through the portal
+//             the air does, hangs in front of it, clicks its beak, bites it by
+//             the edge, tugs it out of the fingers, turns round on the level
+//             and flies home through the portal
 //
 // Every leg of the flight is the smoothest curve to where the target is right
 // now, worked out again each frame, so it follows a hand that moves and never
 // jumps. The beak's tip is what arrives: the body is placed so that it does.
 import * as THREE from 'three/webgpu';
+import { LENGTH, WIDTH } from './bill.js';
 
 const UP = new THREE.Vector3(0, 1, 0), ZERO = new THREE.Vector3();
-const REACH = 0.10, ABOVE = 0.085; // the beak hangs this far behind and over the bill before it snaps
+const REACH = 0.085, ABOVE = 0.08; // the beak hangs this far behind and over the edge before it snaps
 const KEEP_OFF = 0.62;     // its body never comes closer to the player's eyes
-const BEAK_U = 0.0655;     // it takes the bill this far from the middle: by the end
+// Where it can bite the bill (metres from its middle, on either half): this
+// deep over the long edge, the short one and the corners.
+const DEEP = 0.013, END = LENGTH / 2 - DEEP, EDGE = WIDTH / 2 - DEEP;
+const BITES = [[0.047, EDGE], [0.047, -EDGE], [END, 0], [END - 0.004, EDGE - 0.004], [END - 0.004, 0.004 - EDGE]];
 const TUG_SEC = 0.62;
 const LUNGE_SEC = 0.28;
 const FLARE_SEC = 0.7;     // before it lands it brakes with its wings
@@ -40,7 +44,12 @@ export function createBird({ gull, bill, portal, events }) {
   const hang = new THREE.Vector3(0, -1, 0);     // the way the bill hangs from its beak
   const turn = { from: new THREE.Vector3(), sign: 1 };
   const watch = { on: false, at: new THREE.Vector3() };
-  let mode = 'gone', since = 0, left = 0, clicks = 0, wanted = 0, holder = null, has = false, sign = 1, grabbed = null, open = 0;
+  const bite = { u: END, v: 0 };                // where on the bill it goes for
+  const pull = new THREE.Vector3();             // from the fingers to the beak, when it bit
+  const mouthUp = new THREE.Vector3(0, 1, 0);   // up from the upper beak, in the frame of its tip
+  const mouthOut = new THREE.Vector3(0, 0, 1);  // and out of it
+  let faceUp = 1;                               // which face of the bill is to the front
+  let mode = 'gone', since = 0, left = 0, clicks = 0, wanted = 0, has = false, grabbed = null, open = 0;
 
   const go = (name, seconds = 0) => { mode = name; since = 0; left = seconds; };
 
@@ -89,27 +98,52 @@ export function createBird({ gull, bill, portal, events }) {
   // The bill hanging from the beak. Crosswise by its long edge when it
   // brings it, by the end it snapped when it takes it.
   function beakGrip(out) {
-    gull.beakTip.getWorldPosition(out.pos);
+    gull.beakTip.getWorldPosition(out.pos).addScaledVector(_a.copy(mouthOut).applyQuaternion(gull.beakTip.getWorldQuaternion(_q)), -0.005);
     out.along.copy(hang);
-    out.normal.set(0, 0, 1).applyQuaternion(gull.object.quaternion);
+    out.normal.set(0, 0, faceUp).applyQuaternion(gull.object.quaternion);
     return out;
   }
   // While both pull: the player's fingers hold it, and it points at the beak.
-  const handGrip = { sign: 1 };
+  // The paper lies flat in the beak, whichever way the fingers hold it, so it
+  // twists between them.
   function tugGrip(out) {
     grabbed.grip(out);
-    const k = smooth(since / 0.14);
-    _c.copy(tugTo).sub(out.pos);
-    if (_c.lengthSq() > 1e-6) out.along.lerp(_c.normalize(), k).normalize();
-    // Its face stays with the player.
-    out.normal.addScaledVector(out.along, -out.normal.dot(out.along));
-    if (out.normal.lengthSq() < 1e-4) out.normal.crossVectors(out.along, UP);
+    const k = clamp(since / TUG_SEC, 0, 1), won = smooth(k);
+    _c.copy(pull).addScaledVector(UP, 0.20 * won + 0.24 * jerk).addScaledVector(away, 0.22 * won + 0.16 * jerk).normalize();
+    out.normal.addScaledVector(_c, -out.normal.dot(_c));
+    if (out.normal.lengthSq() < 1e-4) out.normal.crossVectors(_c, UP);
     out.normal.normalize();
+    gull.beakTip.getWorldQuaternion(_q);
+    _a.copy(mouthUp).applyQuaternion(_q);
+    _a.addScaledVector(_c, -_a.dot(_c)).normalize();
+    if (_a.dot(out.normal) < 0) _a.negate(); // either face up will do
+    const by = clamp(Math.atan2(_b.crossVectors(out.normal, _a).dot(_c), _a.dot(out.normal)), -1, 1) * smooth(since / 0.12);
+    // The fingers give a little, the paper the rest.
+    out.normal.applyAxisAngle(_c, 0.35 * by);
+    const { u, v } = bill.state, du = bite.u - u, dv = bite.v - v;
+    bill.twist((0.65 * by) / Math.max(Math.abs(du), 0.03));
+    // The line from the fingers to the beak is not the paper's own middle line.
+    out.along.copy(_c).applyAxisAngle(out.normal, Math.atan2(du * -v - dv * -u, du * -u + dv * -v));
     return out;
   }
-  const tugTo = new THREE.Vector3();
 
-  function beakTarget(out) { return bill.pointAt(sign * BEAK_U, 0, out); }
+  function beakTarget(out) { return bill.pointAt(bite.u, bite.v, out); }
+  // The edge a beak from above and behind meets first; not on the half the
+  // fingers hold (`only`: 1 or -1, 0 when nobody holds it). It keeps to the
+  // one it has unless another is clearly better.
+  function pickBite(only) {
+    let best = -Infinity, bu = bite.u, bv = bite.v;
+    for (const half of [1, -1]) {
+      if (only && half !== only) continue;
+      for (const [u, v] of BITES) {
+        bill.pointAt(half * u, v, _a);
+        const had = bite.u === half * u && bite.v === v;
+        const score = _a.y + 0.45 * _a.dot(away) + (had ? 0.012 : 0);
+        if (score > best) { best = score; bu = half * u; bv = v; }
+      }
+    }
+    bite.u = bu; bite.v = bv;
+  }
 
   // ---------- each frame ----------
 
@@ -141,7 +175,7 @@ export function createBird({ gull, bill, portal, events }) {
       if (wanted && since > 0.25) {
         // Off the rim with a hop.
         wanted = 0; clicks = 0;
-        gull.play('fly', { fade: 0.12, auto: true });
+        gull.play('takeoff', { fade: 0.08, auto: true });
         vel.copy(face).multiplyScalar(0.55); vel.y = 1.05;
         go('over', clamp(0.5 + bill.root.position.distanceTo(pos) / 2.5, 0.8, 1.8));
       }
@@ -151,11 +185,7 @@ export function createBird({ gull, bill, portal, events }) {
       away.subVectors(at, eye).setY(0);
       const near = away.length();
       if (near < 0.05) away.copy(forward); else away.divideScalar(near);
-      if (mode === 'over' || mode === 'hover') {
-        // The end of the bill that is free: away from the fingers, or the nearer one.
-        if (holding) sign = grabbed.u > 0 ? -1 : 1;
-        else if (mode === 'over') sign = bill.pointAt(BEAK_U, 0, _a).distanceToSquared(pos) < bill.pointAt(-BEAK_U, 0, _b).distanceToSquared(pos) ? 1 : -1;
-      }
+      if (mode === 'over' || mode === 'hover') pickBite(holding ? (grabbed.u > 0 ? -1 : 1) : 0);
       beakTarget(tip);
       looking = tip;
       face.copy(away).negate();
@@ -170,8 +200,9 @@ export function createBird({ gull, bill, portal, events }) {
         goal.addScaledVector(UP, 0.012 * Math.sin(t * 5.1));
         stay(goal, 1.7, dt);
         // Click, click, and then for it.
-        const patience = holding ? 0.98 : 0.62, want = holding ? 2 : 1;
-        if (clicks < want && since > 0.12 + clicks * 0.36) { clicks++; gull.beakClick(); events.onClick?.(); }
+        const patience = holding ? 1.02 : 0.66, want = holding ? 2 : 1, next = 0.2 + clicks * 0.38;
+        if (clicks < want && since > next - 0.14) beak = 0.6;
+        if (clicks < want && since > next) { clicks++; gull.beakClick(); events.onClick?.(); }
         if (since > patience) { go('lunge', LUNGE_SEC); snapped = false; gull.play('reach', { fade: 0.12 }); }
       } else if (mode === 'lunge') {
         step(goal, _c.copy(away).multiplyScalar(-0.4), Math.max(left, 0.05), dt);
@@ -182,12 +213,11 @@ export function createBird({ gull, bill, portal, events }) {
         if (left <= 0) snap(holding);
       } else {
         // The tug: the paper is tight and slips through the fingers in jerks.
-        const k = since / TUG_SEC, jerk = Math.max(0, Math.sin(since * Math.PI * 2 * 4.8));
+        const k = since / TUG_SEC;
+        jerk = Math.max(0, Math.sin(since * Math.PI * 2 * 4.8));
         bill.taut = smooth(since / 0.12);
-        bill.slip(-sign * (0.0615 + 0.011 * smooth(k * 1.4) + 0.0025 * jerk * k));
+        if (grabbed) bill.slip(Math.sign(grabbed.u) * (0.0615 + 0.011 * smooth(k * 1.4) + 0.0025 * jerk * k));
         if (jerk > 0.95 && !tugged) { tugged = true; grabbed?.pulse(0.45 + 0.4 * k, 45); events.onTug?.(k); } else if (jerk < 0.2) tugged = false;
-        tugTo.copy(pos).add(offset);
-        goal.copy(tip).sub(offset).addScaledVector(away, 0.03 * jerk).addScaledVector(UP, 0.012 * jerk);
         stay(goal, 5, dt);
         if (since >= TUG_SEC || !holding) take(true);
       }
@@ -195,11 +225,15 @@ export function createBird({ gull, bill, portal, events }) {
       gull.steer(pos, vel, dt, { face });
     } else if (mode === 'turn') {
       // Round on the level, first to the side and back, then for the portal.
-      const total = turn.seconds, k = clamp(1 - left / total, 0, 1);
+      const k = clamp(1 - left / turn.seconds, 0, 1);
+      // Its wings are in while it is side on: spread, they are as wide as the
+      // player's arm is long, and would go through their face.
+      if (k > 0.1 && !tucked) { tucked = true; gull.play('tuck', { fade: 0.1, auto: false }); }
+      if (k > 0.6 && !opened) { opened = true; gull.play('carry', { fade: 0.16, auto: false }); }
       goal.copy(turn.to); goalV.copy(turn.v);
       step(goal, goalV, left, dt);
       keepOff();
-      face.copy(turn.from).applyAxisAngle(UP, -turn.sign * Math.PI * smooth(k * 1.1)); // round the way it goes
+      face.copy(turn.from).applyAxisAngle(UP, -turn.sign * Math.PI * smooth((k - 0.1) / 0.8)); // round the way it goes
       gull.steer(pos, vel, dt, { face });
       if (left <= 0) homeward();
     } else if (mode === 'home') {
@@ -247,16 +281,16 @@ export function createBird({ gull, bill, portal, events }) {
     }
     if (mode !== 'perch') offset.lerp(_b.subVectors(_a, gull.object.position), 1 - Math.exp(-14 * dt));
   }
-  let tugged = false, snapped = false, folded = false, flared = false;
+  let tugged = false, snapped = false, folded = false, flared = false, tucked = false, opened = false, jerk = 0;
 
   function snap(fromHand) {
     events.onSnap?.(fromHand);
     if (fromHand && grabbed && grabbed.how !== 'palm') {
-      tugged = true;
-      tugTo.copy(pos).add(offset);
-      const u = grabbed.u, v = grabbed.v;
-      bill.hold(tugGrip, u, v, { seconds: 0.08 });
+      tugged = true; jerk = 0;
+      const { u, v } = grabbed;
+      pull.subVectors(beakTarget(_a), bill.pointAt(u, v, _b)).normalize();
       go('tug');
+      bill.hold(tugGrip, u, v, { seconds: 0.08 });
     } else take(fromHand);
   }
 
@@ -265,7 +299,9 @@ export function createBird({ gull, bill, portal, events }) {
     has = true;
     hang.subVectors(bill.root.position, gull.beakTip.getWorldPosition(_a)).normalize();
     bill.taut = 0;
-    bill.hold(beakGrip, sign * BEAK_U, 0, { seconds: 0.1 });
+    // By a corner now, in the tip of its beak, with the same face to the front.
+    faceUp = bill.normalAt(bite.u, bite.v, _a).dot(_b.set(0, 0, 1).applyQuaternion(gull.object.quaternion)) >= 0 ? 1 : -1;
+    bill.hold(beakGrip, Math.sign(bite.u) * (LENGTH / 2 - 0.005), Math.sign(bite.v) * (WIDTH / 2 - 0.010), { seconds: 0.14 });
     grabbed = null;
     events.onTaken?.(fromHand);
     gull.carrying = true;
@@ -278,10 +314,13 @@ export function createBird({ gull, bill, portal, events }) {
     turn.from.copy(away).negate();
     // Is there room to turn in front of the portal?
     const room = -_b.subVectors(pos, center).dot(forward); // metres this side of its plane
-    turn.seconds = room > 0.5 ? 0.72 : 0.6;
-    turn.to = (turn.to || new THREE.Vector3()).copy(pos).addScaledVector(side, turn.sign * 0.3).addScaledVector(away, room > 0.5 ? 0.16 : 0.1).addScaledVector(UP, 0.05);
-    turn.v = (turn.v || new THREE.Vector3()).copy(away).multiplyScalar(1.15).addScaledVector(side, turn.sign * 0.12);
-    vel.copy(side).multiplyScalar(turn.sign * 0.55).addScaledVector(away, 0.25);
+    const wide = room > 0.5;
+    turn.seconds = wide ? 0.95 : 0.75;
+    turn.to = (turn.to || new THREE.Vector3()).copy(pos).addScaledVector(side, turn.sign * 0.2).addScaledVector(away, wide ? 0.34 : 0.22).addScaledVector(UP, 0.02);
+    turn.v = (turn.v || new THREE.Vector3()).copy(away).multiplyScalar(wide ? 1 : 0.9).addScaledVector(side, turn.sign * 0.1);
+    // The paper comes free all at once: it falls back a little, then turns.
+    vel.copy(away).multiplyScalar(wide ? 0.55 : 0.4).addScaledVector(side, turn.sign * 0.12).addScaledVector(UP, 0.1);
+    tucked = opened = false;
     go('turn', turn.seconds);
   }
 
@@ -298,8 +337,8 @@ export function createBird({ gull, bill, portal, events }) {
     gull.object.visible = false;
     if (has) bill.hide();
     has = false; watch.on = false;
-    gull.carrying = false; gull.auto = true; gull.beak = 0;
-    gull.lookAt(null);
+    gull.carrying = false;
+    gull.reset();
   }
 
   return {
@@ -311,14 +350,18 @@ export function createBird({ gull, bill, portal, events }) {
       pos.copy(center).addScaledVector(forward, 3.1).addScaledVector(UP, 0.62).addScaledVector(side, -0.75);
       vel.copy(forward).multiplyScalar(-2.9).addScaledVector(UP, -0.35).addScaledVector(side, 0.55);
       face.copy(forward).negate();
+      gull.reset();
       gull.object.visible = true;
-      gull.carrying = true; gull.auto = true;
-      gull.play('glide', { fade: 0 });
-      // It eases into every turn: far off and unseen, let it turn this way.
-      for (let i = 0; i < 12; i++) gull.steer(pos, vel, 0.1, { face });
+      gull.carrying = true;
+      gull.steer(pos, vel, 0, { face });
       gull.update(0.001);
       gull.object.updateWorldMatrix(true, true);
       offset.subVectors(gull.beakTip.getWorldPosition(_a), gull.object.position);
+      // It looks straight ahead now: up is up from its beak.
+      gull.beakTip.getWorldQuaternion(_q).invert();
+      mouthUp.copy(UP).applyQuaternion(_q);
+      mouthOut.set(0, 0, 1).applyQuaternion(gull.object.quaternion).applyQuaternion(_q);
+      faceUp = 1;
       has = true; grabbed = null; wanted = 0; open = 0; flared = false;
       hang.set(0, -1, 0);
       bill.place(gull.beakTip.getWorldPosition(_a), gull.object.quaternion);

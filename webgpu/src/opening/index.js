@@ -130,6 +130,8 @@ export function createOpening(ctx) {
   };
   const column = new THREE.Vector3(), columnV = new THREE.Vector3();
   const go = (phase) => { s.phase = phase; s.at = s.t; };
+  // The gull speaks up from far away, so its words carry over the sparks.
+  const say = (words, level = 1) => gull.say(words, { level: level * clamp(bird.pos.distanceTo(player.eye) / 1.1, 1, 2.4) });
   const since = (moment) => (moment ? s.t - moment : -1);
 
   // ---------- 1. the scan ----------
@@ -147,7 +149,7 @@ export function createOpening(ctx) {
     surfaces.startWave(_a.copy(player.eye).setY(0).addScaledVector(player.ahead, 0.35));
     s.wave = s.t;
     s.next = 0; s.marked = 0;
-    sounds.play('scan', { gain: 0.55 });
+    sounds.play('scan', { gain: 0.45 });
     s.dimTo = 0.14;
     go('scan');
   }
@@ -240,7 +242,7 @@ export function createOpening(ctx) {
     findDesk(true);
     s.lit = s.t;
     s.dimTo = 0.42;
-    sounds.play('ignite', { at: s.site.center, gain: 1 });
+    sounds.play('ignite', { at: s.site.center, gain: 1.5 });
     go('open');
     tell();
   }
@@ -270,7 +272,7 @@ export function createOpening(ctx) {
       go('taken');
       ctx.onTaken?.({ fromHand });
     },
-    onThrough() { portal.kick(s.t); gull.say('laugh', { level: 0.8 }); },
+    onThrough() { portal.kick(s.t); say('laugh', 0.75); },
     onGone() {},
   };
 
@@ -291,8 +293,8 @@ export function createOpening(ctx) {
     bill.swing(s.swing, _c.subVectors(player.eye, column));
     bill.launch({ to: _a, seconds: clamp(0.75 + far / 2.6, 1.15, 2.0), speed: _b, column, lowest: s.lowest, side: Math.random() < 0.5 ? 1 : -1 });
     portal.kick(s.t);
-    sounds.play('gust', { at: from, gain: 0.95 });
-    gull.say('catch');
+    sounds.play('gust', { at: from, gain: 0.6 });
+    say('catch');
     s.called = s.t;
     s.dimTo = 0.16;
     go('fall');
@@ -320,7 +322,7 @@ export function createOpening(ctx) {
       }
     }
     // "Catch! Catch!" again, half way down.
-    if (!bird.busy && !bird.fetching && since(s.called) > 3.0 && bill.state.y - s.lowest > 0.2) { gull.say('catch2'); s.called = s.t; }
+    if (!bird.busy && !bird.fetching && since(s.called) > 3.0 && bill.state.y - s.lowest > 0.2) { say('catch2'); s.called = s.t; }
     if (bill.mode === 'fall' || (bill.mode === 'blown' && bill.state.left < 0.45)) {
       const holder = grab.tryCatch(bill);
       if (holder) return take(holder);
@@ -413,7 +415,7 @@ export function createOpening(ctx) {
     portal.place.center.y = way.y0 + (player.eye.y - 0.06 - way.y0) * Math.max(near, 0.5 * k);
     // Through: from here the world is all round.
     const ahead = _b.subVectors(portal.place.center, player.eye).dot(player.forward);
-    if (!s.rushed && ahead < 0.62) { s.rushed = true; sounds.play('through', { gain: 0.8 }); portal.kick(s.t); }
+    if (!s.rushed && ahead < 0.62) { s.rushed = true; sounds.play('through', { gain: 0.5 }); portal.kick(s.t); }
     if (!s.entered && ahead < OPEN_AHEAD) {
       s.entered = s.t;
       s.dimTo = 0; s.dim = 0; portal.dim = 0;
@@ -529,8 +531,8 @@ export function createOpening(ctx) {
     // The ring burns on, quieter once it is open.
     if (s.lit) {
       const open = smooth((s.t - s.lit) / 0.6) * (s.entered ? 1 - smooth(since(s.entered) / 0.8) : 1);
-      sounds.loop('sparks', open * (0.55 - 0.3 * smooth((s.t - s.lit - 2) / 2)), portal.place.center, 0.3);
-      sounds.loop('hum', open * 0.32, portal.place.center, 0.6);
+      sounds.loop('sparks', open * (0.85 - 0.5 * smooth((s.t - s.lit - 2) / 2)), portal.place.center, 0.3);
+      sounds.loop('hum', open * 0.24, portal.place.center, 0.6);
     }
   }
   const _m = new THREE.Matrix4();

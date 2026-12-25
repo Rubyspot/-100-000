@@ -94,7 +94,7 @@ export function createSurfaces({ parent, portal }) {
   }
   // Takes over what the scan knows, when that has changed.
   function sync(scan, floorY = 0) {
-    floorMesh.position.y = 0;
+    floorMesh.position.y = 0.004; // just over the quiet room's own floor, or the two fight
     if (scan.version === version) return;
     version = scan.version;
     for (const m of built) { group.remove(m); m.geometry.dispose(); }
@@ -163,12 +163,13 @@ export function createSurfaces({ parent, portal }) {
   group.add(markMesh);
 
   // Marks a point, unless there is one close by.
+  const APART = 0.24; // metres between marks: a few, not a trail of them after a head that turns
   function mark(point, t) {
     if (marks >= MARKS) return false;
     const { p: at, n } = point;
     for (let i = 0; i < marks; i++) {
       const dx = markA.array[i * 4] - at.x, dy = markA.array[i * 4 + 1] - at.y, dz = markA.array[i * 4 + 2] - at.z;
-      if (dx * dx + dy * dy + dz * dz < 0.085 * 0.085) return false;
+      if (dx * dx + dy * dy + dz * dz < APART * APART) return false;
     }
     markA.array.set([at.x, at.y, at.z, t], marks * 4);
     markB.array.set([n.x, n.y, n.z, Math.random()], marks * 4);
