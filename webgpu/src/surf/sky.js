@@ -61,11 +61,18 @@ export function createSky(renderer) {
   // Baked by bake(), after its pipeline is compiled, so nothing compiles or
   // renders mid-session when the game is made.
   async function bakeSky() {
+    // Prepare against the target, but put the target back before awaiting:
+    // the shell keeps drawing frames meanwhile.
+    const prev = renderer.getRenderTarget();
+    renderer.setRenderTarget(target);
+    const compiled = renderer.compileAsync(bakeScene, cam);
+    renderer.setRenderTarget(prev);
+    await compiled.catch(() => {});
+    // three's own compileAsync puts back, when it ends, the target it found: undo that.
+    if (renderer.getRenderTarget() === target) renderer.setRenderTarget(prev);
+    // Then the bake, with no await in between.
     const prevXr = renderer.xr.enabled, prevTarget = renderer.getRenderTarget();
     renderer.xr.enabled = false;
-    // Compiled against the target's format, so the render below makes no pipeline.
-    renderer.setRenderTarget(target);
-    await renderer.compileAsync(bakeScene, cam).catch(() => {});
     renderer.setRenderTarget(target);
     renderer.render(bakeScene, cam);
     renderer.setRenderTarget(prevTarget);
