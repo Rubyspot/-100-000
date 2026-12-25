@@ -26,6 +26,9 @@ import { createAmbience } from './ambience.js';
 import { createRoomSense, SENSE_FEATURES, DEPTH_INIT } from './room-sense.js';
 import { createMoneyRain } from './money-rain.js';
 import { createQuestLog } from './quest-log.js';
+import { createHearts } from './jane/hearts.js';
+import { createRhythm } from './rhythm.js';
+import { createWallet } from './wallet.js';
 
 const params = new URLSearchParams(location.search);
 const num = (name, def) => {
@@ -440,11 +443,25 @@ const splatJane = params.get('jane') === 'off' ? null : createSplatJane({
   morph: Math.max(0.5, num('morph', 2)),
   scans: [...JANE_POSES, ...(JANE_AFTER ? [JANE_AFTER] : [])].map((k) => JANE_SCANS[k]),
   chainEnd: JANE_POSES.length - 1,
+  alive: params.get('alive') !== '0', // breathing, dancing, turning to the player (jane/alive.js)
   // The play button comes up as she changes into her last pose.
   onLastPose: () => onJaneLastPose(),
+  onPose: (name) => onJanePose(name),
   // Her change of pose sparkles from where she stands.
   onMorph: () => { if (state.running) ambience.play('sparkle', splatJane.position().add(new THREE.Vector3(0, 1.1, 0)), 0.7); },
 });
+// Hearts from her hand-heart to the player (jane/hearts.js), when she gets
+// into the heart pose and when a line asks for them.
+const hearts = createHearts({ scene, ambience });
+const HEARTS_FROM = [0, 1.25, 0.26]; // her hand-heart, in the heart pose
+function sendHearts(n, over) {
+  if (!splatJane || splatJane.pose !== 'heart' || splatJane.mode === 'hidden' || !state.running) return;
+  hearts.burst(splatJane.point(...HEARTS_FROM), eyesAt, n, over);
+}
+function onJanePose(name) {
+  if (name === 'heart') sendHearts(11, 1.6);
+  if (name === 'surf') splatJane.gesture('wave'); // hang loose
+}
 if (splatJane) {
   addEventListener('scene:arrived', () => splatJane.chain());
   addEventListener('scene:video-start', () => splatJane.hide());
@@ -519,7 +536,11 @@ const billReady = gltfLoader.loadAsync('./assets/seagull/bill.glb').then((gltf) 
   mesh.scale.setScalar(s);
   mesh.position.set(0, 0, -8.54 * s);
   bill.add(mesh);
-  moneyRain = createMoneyRain({ scene, bill: mesh, texture: billTexture, ambience });
+  moneyRain = createMoneyRain({
+    scene, bill: mesh, texture: billTexture, ambience,
+    // (What is caught during the video is counted when it ends.)
+    onCatch: (worth) => { if (!video.playing) wallet.got.rain += worth; },
+  });
 });
 let moneyRain = null;
 
@@ -865,6 +886,7 @@ video.onEnded = () => {
   if (!state.running) return; // the session ended under it: nobody to greet
   playSong(betweenSong);
   showPlayBall(sceneApi.autoPlayBall);
+  if (moneyRain && state.rained) wallet.add('rain', moneyRain.caught);
   window.dispatchEvent(new Event('scene:video-end'));
 };
 
@@ -876,15 +898,17 @@ video.onEnded = () => {
 // from where it stopped. The race plays its own. ?music=0 mutes them,
 // ?music=0.3 sets the level; ?between=0.5: On My Own's level, as a part of it.
 const BETWEEN_LEVEL = Math.min(1, Math.max(0, num('between', 0.5)));
-function makeSong(file, level) {
+// bpm and beatAt (the time of a beat, seconds) were measured on the files.
+function makeSong(file, level, bpm, beatAt) {
   const el = new Audio('./jetski/audio/' + file);
   el.loop = true;
   el.preload = 'auto';
   el.volume = 0;
-  return { el, level, target: 0, now: 0 };
+  return { el, level, target: 0, now: 0, full: MUSIC_VOLUME * level, bpm, beatAt };
 }
-const songs = [makeSong('seagulls-love-too.mp3', 1), makeSong('on-my-own.mp3', BETWEEN_LEVEL)];
+const songs = [makeSong('seagulls-love-too.mp3', 1, 120, 0), makeSong('on-my-own.mp3', BETWEEN_LEVEL, 75, 0.4)];
 const [introSong, betweenSong] = songs;
+const rhythm = createRhythm(songs);
 // Seagulls Love Too comes muffled through the portal and opens up on the way in.
 ambience.routeSong(introSong.el);
 const music = introSong.el;
@@ -1152,6 +1176,7 @@ function startSequence() {
 
   state.start = clock.now;
   state.running = true;
+  state.rained = false;
   state.inside = false;
   state.arrived = false;
   state.lastPose = false;
@@ -1175,10 +1200,12 @@ function startSequence() {
   state.shimmered = false;
   state.rainFired = false;
   moneyRain?.clear(0);
+  hearts.clear();
+  wallet.reset();
   if (!sound.surfPortal && ambience.enabled) {
-    sound.surfPortal = ambience.loop('surf');
+    sound.surfPortal = ambience.loop('surf', { at: anchor.localToWorld(new THREE.Vector3(0, state.eye, PORTAL_Z)) });
     sound.surfAll = ambience.loop('surf');
-    sound.paper = ambience.loop('rustle');
+    sound.paper = ambience.loop('rustle', { at: anchor.localToWorld(new THREE.Vector3(0, state.eye, PORTAL_Z)) });
   }
   questLog.mark('mixed-reality');
 }
@@ -1461,6 +1488,8 @@ const raceReady = (params.get('race') === '0' ? Promise.resolve(null) : import('
       ...(Number.isFinite(raceRiser) ? { riser: raceRiser } : {}),
       ...(Number.isFinite(raceSteer) ? { steer: raceSteer } : {}),
       ...(params.get('throttle') === 'any' ? { throttle: 'any' } : {}),
+      // How the ride feels (jetski/feel.js): ?slowmo=0, ?drops=0, ?wakes=0, ?buzz=0.
+      ...Object.fromEntries(['slowmo', 'drops', 'wakes', 'buzz'].map((k) => [k, params.get(k) !== '0'])),
     },
   });
   return r.ready.then(() => { raceBox.api = r; return r; });
@@ -1496,7 +1525,51 @@ function leaveRace(result, quiet = false) {
   questLog.mark('jane-room-after-race');
   playSong(betweenSong);
   if (!renderer.xr.isPresenting) $('replay').hidden = false;
-  window.dispatchEvent(new CustomEvent('scene:jetski-end', { detail: result || null }));
+  const detail = result?.finished ? wallet.add('race', result.money, result) : result || null;
+  window.dispatchEvent(new CustomEvent('scene:jetski-end', { detail }));
+}
+
+// ---------- Jane, frame by frame ----------
+// Who she turns to (the player, and for a moment the gull as it comes past
+// her with the bill), the beat she moves to, and her hearts.
+const eyesAt = new THREE.Vector3();
+const janeScene = { eyes: eyesAt, look: null, beat: rhythm, talking: false };
+const gullLook = { at: new THREE.Vector3(), weight: 1 };
+let heartAt = 0;
+function updateJane(t, dt) {
+  const head = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
+  eyesAt.setFromMatrixPosition(head.matrixWorld);
+  const T = state.fixedT ?? (t - state.start);
+  const watching = gull.visible && T > T_GRAB + 0.8 && T < T_GULL_GONE;
+  janeScene.look = watching ? gullLook : null;
+  if (watching) gull.getWorldPosition(gullLook.at);
+  janeScene.talking = !!window.__jane?.st?.talking;
+  splatJane?.update(t, janeScene);
+  // A heart now and then for as long as she stands there.
+  if (splatJane?.mode === 'still' && t > heartAt && !video.playing) {
+    if (heartAt) sendHearts(1, 0);
+    heartAt = t + 3.5 + Math.random() * 3;
+  }
+  hearts.update(t, dt, eyesAt, fingertips);
+}
+// What a line asks of her (jane/persona.js gestures): her body does what a
+// scan can, she looks at what she points out, and a big breath is heard.
+function janeGesture(name) {
+  if (!splatJane) return;
+  splatJane.gesture(name);
+  if (name === 'heart' || name === 'dance') sendHearts(name === 'heart' ? 9 : 5, 1);
+  if (name === 'point') splatJane.lookAt(anchor.localToWorld(buttonSpot()), 2.2);
+  if (name === 'meditate') ambience.play('breath', splatJane.point(0, 1.55, 0.15), 0.5);
+}
+
+// The guest's way to $100,000 (wallet.js).
+const wallet = createWallet();
+// Past it for the first time in this visit: it rains in Jane's room as well.
+function celebrate() {
+  if (!moneyRain || !state.running) return;
+  moneyRain.start(eyesAt, new THREE.Vector3(0, 0, -1).applyQuaternion(anchor.quaternion), 7);
+  ambience.play('chaching', null, 0.6);
+  sendHearts(12, 2);
 }
 
 // Hooks for the Jane avatar and other scene modules.
@@ -1505,6 +1578,9 @@ function leaveRace(result, quiet = false) {
 // race; detail is its result).
 const sceneApi = {
   THREE, scene, renderer, camera, rig, anchor, listener, state,
+  // What the guest has caught so far (wallet.js), the money coming down when
+  // it passes $100,000, and what a line asks of Jane's body.
+  wallet, celebrate, janeGesture,
   // Starts the jetski race in this session. False if it isn't loaded.
   startJetski: enterRace,
   // Set false to let Jane decide when the play ball appears (showPlayBall).
@@ -1555,8 +1631,9 @@ renderer.setAnimationLoop((time, frame) => {
     camera.position.set(Math.sin(t * 0.5) * 0.04, 1.6, 0);
   }
   update(t, dt);
-  splatJane?.update(t);
   updateMusic(dt);
+  rhythm.update(dt);
+  updateJane(t, dt);
   const inXr = renderer.xr.isPresenting, head = inXr ? renderer.xr.getCamera() : camera;
   video.update(head);
   jane.update(t, dt, frame);
@@ -1617,7 +1694,7 @@ renderer.setAnimationLoop((time, frame) => {
       const vt = video.currentTime;
       if (vt < RAIN_AT[0] - 1) state.rainFired = false; // went back before it
       if (!state.rainFired && vt >= RAIN_AT[0] && vt < RAIN_AT[1]) {
-        state.rainFired = true;
+        state.rainFired = state.rained = true;
         head.updateMatrixWorld(true);
         moneyRain.start(new THREE.Vector3().setFromMatrixPosition(head.matrixWorld),
           new THREE.Vector3(0, 0, -1).applyQuaternion(anchor.quaternion), RAIN_AT[1] - vt);
@@ -1783,7 +1860,7 @@ renderer.domElement.addEventListener('click', (e) => {
   if (playBall.visible && rc.intersectObjects(playButton.hits, false).length) startVideo();
 });
 window.__startVideo = startVideo;
-window.__debug = { questLog, roomSense, ambience, get moneyRain() { return moneyRain; }, sound, state, room, playBall, playButton, video, worldRoot, gull, bill, splatJane, music, songs, spark, videoControls, gullVoice, raceBox, enterRace, leaveRace, hands, quitButton, times: { T_PORTAL, T_GLIDE, T_ARRIVE } };
+window.__debug = { questLog, hearts, rhythm, wallet, celebrate, janeGesture, roomSense, ambience, get moneyRain() { return moneyRain; }, sound, state, room, playBall, playButton, video, worldRoot, gull, bill, splatJane, music, songs, spark, videoControls, gullVoice, raceBox, enterRace, leaveRace, hands, quitButton, times: { T_PORTAL, T_GLIDE, T_ARRIVE } };
 
 // Test hook: freeze the sequence at a given time (seconds).
 window.__setSequenceTime = (T) => { state.fixedT = T; };

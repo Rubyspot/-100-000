@@ -13,6 +13,8 @@
 // - sparkle: Jane's particle change, from where she stands.
 // - rustle: paper flutter on the falling bill, and the money rain.
 // - chaching: a bright cash-register ring for each bill caught.
+// - breath: one big breath with Jane, in and a long way out, from her mouth.
+// - pop: a heart touched, a little bell in a bubble.
 //
 // ?ambience=0 turns all of it off (the songs then play as before).
 import * as THREE from 'three';
@@ -182,6 +184,43 @@ function chaching(ctx) {
   });
 }
 
+// One big breath, timed like jane/alive.js's: in for 2.2 s, held for half a
+// second, out for 3.3 s. Air through the lips: noise through a band that
+// rises going in and sinks going out.
+function breath(ctx) {
+  return makeBuffer(ctx, 6.2, (d) => {
+    const r = rng(61);
+    let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    for (let i = 0; i < d.length; i++) {
+      const t = i / SR, into = t < 2.45;
+      const u = into ? t / 2.3 : (t - 2.7) / 3.3;
+      const f = into ? 1300 + 1100 * Math.min(1, u) : 1250 - 650 * Math.min(1, Math.max(0, u));
+      const w = (2 * Math.PI * f) / SR, alpha = Math.sin(w) / (2 * 1.1), a0 = 1 + alpha;
+      const x = r();
+      const y = (alpha / a0) * (x - x2) + (2 * Math.cos(w) / a0) * y1 - ((1 - alpha) / a0) * y2;
+      x2 = x1; x1 = x; y2 = y1; y1 = y;
+      const env = u <= 0 || u >= 1 ? 0 : into ? Math.sin(Math.PI * Math.pow(u, 1.4)) * 0.8 : Math.sin(Math.PI * Math.pow(u, 0.55));
+      d[i] = y * env;
+    }
+    normalize(d, 0.45);
+  });
+}
+
+// A heart popped: a bubble's quick upward chirp with a small bell on top.
+function pop(ctx) {
+  return makeBuffer(ctx, 0.9, (d) => {
+    const r = rng(9);
+    let ph = 0;
+    for (let i = 0; i < 0.09 * SR; i++) {
+      const t = i / SR;
+      ph += (2 * Math.PI * (380 + 9000 * t)) / SR;
+      d[i] += Math.sin(ph) * Math.min(1, t / 0.003) * Math.exp(-t / 0.022) * 0.8;
+    }
+    bell(d, 0.025, 1046.5, 0.4, 6, r);
+    normalize(d, 0.6);
+  });
+}
+
 export function createAmbience({ listener, enabled = true }) {
   const off = {
     enabled: false, routeSong() {}, setSongOpen() {}, update() {},
@@ -195,6 +234,7 @@ export function createAmbience({ listener, enabled = true }) {
     const buffers = {
       surf: surf(ctx), shimmer: shimmer(ctx), whoosh: whoosh(ctx),
       sparkle: sparkle(ctx), rustle: rustle(ctx), chaching: chaching(ctx),
+      breath: breath(ctx), pop: pop(ctx),
     };
 
     const panner = (pos) => {

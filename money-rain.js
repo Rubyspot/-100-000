@@ -40,7 +40,8 @@ function makeCounter() {
 
 // bill: the opening's bill mesh (its geometry is turned into metres here),
 // texture: the $100 photo. ambience: ambience.js (rustle, chaching).
-export function createMoneyRain({ scene, bill, texture, ambience }) {
+// onCatch: called for every bill caught, with its worth.
+export function createMoneyRain({ scene, bill, texture, ambience, onCatch = null }) {
   const geo = bill.geometry.clone();
   bill.updateMatrix();
   geo.applyMatrix4(bill.matrix);
@@ -94,11 +95,15 @@ export function createMoneyRain({ scene, bill, texture, ambience }) {
     st.center.copy(center);
     st.center.y = Math.max(1.0, center.y);
     st.forward.copy(forward).setY(0).normalize();
-    st.raining = true;
     st.until = st.now + seconds;
     st.fadeFrom = -1;
     st.endShown = false;
-    if (!mesh.visible) { st.caught = 0; st.used = 0; for (const b of B) b.state = 0; }
+    // A new shower, also with bills of the last one still on the floor (the
+    // viewer went back in the video): all of them are free to fall again. What
+    // was caught in the first one stays caught until the floor is cleared.
+    if (!mesh.visible) st.caught = 0;
+    if (!st.raining) { st.used = 0; st.spawnAcc = 0; for (const b of B) b.state = 0; }
+    st.raining = true;
     mesh.visible = true;
     material.opacity = 1;
     if (!st.rustle && ambience.enabled) st.rustle = ambience.loop('rustle', { level: 0 });
@@ -149,6 +154,7 @@ export function createMoneyRain({ scene, bill, texture, ambience }) {
           if (c.position.distanceToSquared(b.pos) < CATCH_R * CATCH_R) {
             b.state = 2; b.caughtAt = t; b.target = c.position; b.from = b.pos.clone(); b.q = q.clone();
             st.caught += 100;
+            if (onCatch) onCatch(100);
             st.counterAt = t;
             counter.position.copy(c.position).add(new THREE.Vector3(0, 0.12, 0));
             counter.userData.draw(`+$100`, `$${st.caught.toLocaleString('en-US')}`);

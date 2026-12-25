@@ -20,7 +20,7 @@
 import * as THREE from 'three';
 import { createAvatar } from './avatar.js';
 import { AGENT_ID, MODE, STAND_DISTANCE, STAND_OFFSET } from './config.js';
-import { systemPrompt, FIRST_MESSAGES, SCRIPTED, backLines } from './persona.js';
+import { systemPrompt, FIRST_MESSAGES, SCRIPTED, afterLines, backLines } from './persona.js';
 import { makeCaption, makeJetskiButton } from './ui.js';
 
 const JETSKI_URL = './jetski/';
@@ -139,6 +139,12 @@ export function createJane(api) {
     caption.userData.set(who === 'jane' ? text : null, who === 'user' ? text : undefined);
   }
 
+  // Her body, whichever stands there: the figure, or her splat (api.janeGesture).
+  function gesture(name) {
+    avatar.gesture(name, st.t);
+    if (api.janeGesture) api.janeGesture(name);
+  }
+
   const tools = {
     play_video: () => {
       setTimeout(() => api.playVideo && api.playVideo(), 2500); // let her finish the sentence
@@ -147,7 +153,7 @@ export function createJane(api) {
     show_video_button: () => { showVideoBall(); return 'The play button is floating in front of the guest.'; },
     start_jetski: () => { setTimeout(() => goJetski('agent'), 3500); return 'Loading the jetski race now. Say a quick see-you-on-the-water.'; },
     show_jetski_button: () => { showJetski(); return 'The little toy jetski is floating in front of the guest. Touching it starts the race.'; },
-    gesture: ({ name } = {}) => { avatar.gesture(name, st.t); return 'ok'; },
+    gesture: ({ name } = {}) => { gesture(name); return 'ok'; },
     set_mood: ({ mood } = {}) => { avatar.setMood(mood); return 'ok'; },
   };
 
@@ -162,8 +168,8 @@ export function createJane(api) {
         connectionType: 'webrtc',
         overrides: {
           agent: {
-            prompt: { prompt: systemPrompt(phase, st.history, st.result) },
-            firstMessage: typeof FIRST_MESSAGES[phase] === 'function' ? FIRST_MESSAGES[phase](st.result) : FIRST_MESSAGES[phase],
+            prompt: { prompt: systemPrompt(phase, st.history, st.result, api.wallet) },
+            firstMessage: typeof FIRST_MESSAGES[phase] === 'function' ? FIRST_MESSAGES[phase](st.result, api.wallet) : FIRST_MESSAGES[phase],
           },
         },
         clientTools: tools,
@@ -230,7 +236,8 @@ export function createJane(api) {
   }
   let scriptRun = 0;
   function startScripted(phase) {
-    const lines = phase === 'back' ? backLines(st.result) : SCRIPTED[phase] || [];
+    const lines = phase === 'back' ? backLines(st.result, api.wallet)
+      : phase === 'after' ? afterLines(api.wallet) : SCRIPTED[phase] || [];
     const run = ++scriptRun;
     let i = 0;
     const next = () => {
@@ -243,8 +250,8 @@ export function createJane(api) {
       // The jetski is up from the start of the phase; this only catches a
       // phase that began without it.
       if (i === lines.length - 1) showJetski();
-      const { text, gesture, mood } = lines[i++];
-      if (gesture) avatar.gesture(gesture, st.t);
+      const { text, gesture: move, mood } = lines[i++];
+      if (move) gesture(move);
       if (mood) avatar.setMood(mood);
       speak(text, () => setTimeout(next, 450));
     };
@@ -269,6 +276,8 @@ export function createJane(api) {
     root.visible = true;
     st.shownAt = st.t;
     avatar.gesture('wave', st.t);
+    // Past $100,000 for the first time in this visit: the sky opens.
+    if (result && result.reached && api.celebrate) setTimeout(() => { if (st.phase === phase) api.celebrate(); }, 2600);
     if (MODE === 'live' && AGENT_ID) startLive(phase);
     else startScripted(phase);
   }

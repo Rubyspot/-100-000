@@ -10,10 +10,10 @@
 // - Space: a reverb send and a slap-back echo whose delay follows the
 //   distance to the walls, so the rock canals and the arches sound
 //   enclosed; Jane's engine gets an exaggerated Doppler as she passes.
-// - Race sounds: wind that builds with speed, hull slaps, wall scrapes and
+// - Race sounds: wind in both ears that builds with speed and gusts, hull slaps, wall scrapes and
 //   thuds, a hollow bonk off buoys and floats, a boost whoosh, a pluck for every bill that climbs with the
 //   combo (with a crisp crackle), a boing off the ramps, gate chimes,
-//   countdown beeps and the finish fanfare.
+//   countdown beeps, slow motion, the finish camera and the fanfare.
 // Recorded files can replace the synthesized ones: drop engine.mp3,
 // ocean.mp3 or splash.mp3 into jetski/audio/ and list them in sounds.json.
 // Buffers are generated at the audio hardware's own rate (48 kHz on Quest):
@@ -298,8 +298,13 @@ export class Sfx {
     this.bus.connect(this.echoIn).connect(this.echo).connect(echoTone).connect(this.master);
     echoTone.connect(fb).connect(this.echo);
     this.loops = {};
-    this.musicGain = ctx.createGain(); this.musicGain.gain.value = 0.55; this.musicGain.connect(this.master);
+    // The music goes through a filter that closes in slow motion.
+    this.musicTone = ctx.createBiquadFilter(); this.musicTone.type = 'lowpass'; this.musicTone.frequency.value = 20000; this.musicTone.Q.value = 0.5;
+    this.musicTone.connect(this.master);
+    this.musicGain = ctx.createGain(); this.musicGain.gain.value = 0.55; this.musicGain.connect(this.musicTone);
     this.music = null;
+    this.gust = { left: 0, right: 0, calm: 0, wantL: 0, wantR: 0, next: 0 };
+    this.slowK = 0;
   }
 
   // audio/sounds.json lists which recorded files exist, e.g. ["engine", "splash"].
@@ -347,18 +352,63 @@ export class Sfx {
     this.echo.delayTime.setTargetAtTime(Math.min(0.35, Math.max(0.025, (2 * wallDist) / 343)), t, 0.2);
   }
 
-  // Per-frame levels: speed m/s, airborne, scrape 0..1.
-  setRace(speed, airborne, scrape) {
+  // Per-frame levels: speed m/s, airborne, scrape 0..1; face: the way the
+  // player's head is turned from the way they are going (radians, left
+  // positive), slow: 0..1, how deep in slow motion.
+  setRace(speed, airborne, scrape, face = 0, slow = 0) {
     const t = this.ctx.currentTime;
-    const w = this.loops.wind, s = this.loops.scrape;
-    if (w) {
-      w.g.gain.setTargetAtTime(Math.min(0.5, (speed / 22) ** 2 * 0.32 + (airborne ? 0.12 : 0)), t, 0.15);
-      w.f.frequency.setTargetAtTime(500 + speed * 55 + (airborne ? 500 : 0), t, 0.2);
+    const l = this.loops.windL, r = this.loops.windR, s = this.loops.scrape;
+    if (l && r) {
+      // Wind: a separate rush in each ear, so it is around the head and not in
+      // it, with gusts that come and go in one ear before the other. The ear
+      // turned into the wind hears more of it, and brighter.
+      const g = this.gust;
+      if (t > g.next) { g.next = t + 0.35 + Math.random() * 0.9; g.wantL = Math.random(); g.wantR = 0.6 * g.wantL + 0.4 * Math.random(); }
+      g.left += (g.wantL - g.left) * 0.03; g.right += (g.wantR - g.right) * 0.02;
+      const blow = Math.min(0.42, (speed / 22) ** 2 * 0.28 + (airborne ? 0.1 : 0)) * (1 - 0.45 * slow);
+      const turn = Math.sin(Math.max(-1.6, Math.min(1.6, face)));
+      const ear = (w, gust, into) => {
+        w.g.gain.setTargetAtTime(blow * (0.62 + 0.75 * gust) * (1 + 0.55 * into), t, 0.12);
+        w.f.frequency.setTargetAtTime((420 + speed * 52 + (airborne ? 520 : 0) + gust * 260) * (1 + 0.5 * into) * (1 - 0.6 * slow), t, 0.15);
+      };
+      // Head turned left: the right ear is the one into the wind.
+      ear(l, g.left, -turn); ear(r, g.right, turn);
     }
     if (s) {
       s.g.gain.setTargetAtTime(scrape * 0.5, t, scrape > 0 ? 0.02 : 0.08);
       s.f.frequency.setTargetAtTime(1400 + scrape * 1800, t, 0.05);
     }
+    if (slow !== this.slowK) {
+      this.slowK = slow;
+      this.musicTone.frequency.setTargetAtTime(20000 * Math.pow(0.028, slow), t, 0.05);
+      this.musicGain.gain.setTargetAtTime(0.55 * (1 - 0.3 * slow), t, 0.08);
+    }
+  }
+
+  // Slow motion begins: the air goes out of everything, a long low drop, and
+  // a glint high above it. It ends the other way round, short.
+  slowIn() {
+    if (this.ctx.state !== 'running') return;
+    this.slide(160, 38, 0.9, 0.34, 0);
+    [1567.98, 2093, 2637].forEach((f, i) => this.tone(f, 0.05 + i * 0.09, 1.5, 'sine', 0.028));
+  }
+  slowOut() { if (this.ctx.state === 'running') this.slide(48, 190, 0.32, 0.16, 0); }
+  slide(from, to, dur, gain, start = 0) {
+    const ctx = this.ctx, t = ctx.currentTime + start;
+    const o = ctx.createOscillator(); o.type = 'sine';
+    o.frequency.setValueAtTime(from, t); o.frequency.exponentialRampToValueAtTime(to, t + dur);
+    const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(gain, t + Math.min(0.06, dur * 0.2)); g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+    o.connect(g).connect(this.master); o.start(t); o.stop(t + dur + 0.05);
+  }
+  // A heartbeat, for the last metres side by side.
+  heartbeat() { if (this.ctx.state === 'running') { this.slide(95, 42, 0.2, 0.5); this.slide(82, 38, 0.22, 0.36, 0.2); } }
+  // The finish camera: its flash charge and the shutter.
+  shutter() {
+    if (this.ctx.state !== 'running') return;
+    this.play('crackle', 1.1, 0.7); this.play('slap', 0.55, 2.6);
+    this.tone(2600, 0.02, 0.05, 'square', 0.05, this.master); this.tone(1900, 0.085, 0.05, 'square', 0.045, this.master);
+    this.tone(6400, 0.1, 1.1, 'sine', 0.012, this.master);
   }
 
   tone(freq, start, dur, type = 'sine', gain = 0.2, dest = null) {
@@ -435,7 +485,10 @@ export class Sfx {
     const g = this.ctx.createGain(); g.gain.value = 0.28;
     this.oceanSrc.connect(f).connect(g).connect(this.master);
     this.oceanSrc.start();
-    this.loop('wind', this.buffers.noise, 'bandpass', 900, 0.5);
+    for (const [name, side] of [['windL', -0.9], ['windR', 0.9]]) {
+      const ear = this.ctx.createStereoPanner(); ear.pan.value = side; ear.connect(this.master);
+      this.loop(name, this.buffers.noise, 'bandpass', 900, 0.5, ear);
+    }
     this.loop('scrape', this.buffers.noise, 'bandpass', 1800, 2.2, this.bus);
   }
 
