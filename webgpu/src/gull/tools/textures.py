@@ -122,12 +122,12 @@ zt = z.reshape(H, BODY_W)
 top = topness.reshape(H, BODY_W)
 mantle = smooth(0.12, 0.55, top + 0.15 * np.exp(-((zt - 0.02) / 0.05) ** 2)) * smooth(-0.12, -0.085, zt) * (1 - smooth(0.07, 0.098, zt))
 base = mix(np.broadcast_to(WHITE, (H, BODY_W, 3)), GREY, mantle)
-shade = 0.995 + 0.005 * feather_h + 0.006 * streak
+shade = 1.0 + 0.004 * streak
 c = base * shade[..., None]
 # a faint cool tint under the belly and chin, warm on the back of the head
 col[:, :BODY_W] = c
-hgt[:, :BODY_W] = 0.05 * feather_h + 0.03 * streak
-occ[:, :BODY_W] = 0.88 + 0.12 * feather_h
+hgt[:, :BODY_W] = 0.025 * streak
+occ[:, :BODY_W] = 1.0
 rough[:, :BODY_W] = 0.78 - 0.06 * feather_h
 
 # --- beak, upper (x 1536..2048, y 0..512) and lower (y 512..1024)
@@ -242,7 +242,7 @@ def feather_sprite(kind, under, rachis, tip_round=0.20, seed=0):
     edge = env * (0.97 + rag) - d
     alpha = smooth(-0.015, 0.015, edge)
     # a few splits between barbs
-    split_t = r.uniform(0.45, 0.95, 2)
+    split_t = []
     for st in split_t:
         sd = np.abs(tt - st - 0.25 * d) < 0.004
         alpha = np.where(sd & (d > 0.75), alpha * 0.2, alpha)
@@ -334,6 +334,10 @@ def covert_sheet(under):
         c = mix(c, WHITE, 0.8)
         c = mix(c, srgb('#c4c9cd'), smooth(0.7, 1.0, s) * 0.5)
     noise = gaussian_filter(rng.standard_normal((h, w)).astype(np.float32), (1.5, 0.6))
+    if under:
+        hh = gaussian_filter(hh, 6) * 0.3 + 0.7
+    else:
+        hh = gaussian_filter(hh, 1.2)
     c = c * (0.86 + 0.14 * hh + 0.02 * noise)[..., None]
     fcol[y:y + h, x:x + w] = np.concatenate([c, alpha[..., None]], -1)
     fhgt[y:y + h, x:x + w] = 0.6 * hh + 0.1 * noise
