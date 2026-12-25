@@ -8,7 +8,7 @@
 // ?quality=quest|high  ?gpu=webgpu|webgl  ?time=12.5 (stops the clock)
 // Drag to look, WASD to move, Q/E down/up, Shift faster.
 import * as THREE from 'three/webgpu';
-import { exp, float, max, positionWorld, smoothstep, texture, uniform, uv, vec3 } from 'three/tsl';
+import { exp, float, max, positionWorld, smoothstep, texture, vec2 } from 'three/tsl';
 import { createWater, SEA } from './index.js';
 
 const params = new URLSearchParams(location.search);
@@ -102,7 +102,8 @@ function groundAt(x, z) {
     h = -Math.min(4.2, (shore - z) * 0.038) + (fbm(x * 0.07, z * 0.07, 3) - 0.5) * 0.5;
     // coral heads
     const c = fbm(x * 0.045 + 50, z * 0.045 - 20, 4);
-    if (c > 0.6) h = Math.min(-0.35, h + (c - 0.6) * 9);
+    // (kept under the lowest trough of the lagoon sea, or the ground would poke through)
+    if (c > 0.6) h = Math.min(-0.8, h + (c - 0.6) * 9);
   }
   // The reef crest, with a channel, and the drop-off past it.
   const zr = -165 + (fbm(x * 0.01, 9.1) - 0.5) * 30;
@@ -127,9 +128,9 @@ function albedoAt(x, z, h) {
   if (h < -0.3) {
     const coral = smooth(0.6, 0.66, fbm(x * 0.045 + 50, z * 0.045 - 20, 4));
     if (coral > 0) {
-      const kind = fbm(x * 0.3, z * 0.3, 2);
-      const col = kind < 0.45 ? [0.55, 0.4, 0.3] : kind < 0.58 ? [0.62, 0.42, 0.55] : [0.38, 0.5, 0.3];
-      const crev = 0.6 + 0.4 * fbm(x * 0.9, z * 0.9, 2);
+      const kind = fbm(x * 0.08, z * 0.08, 3);
+      const col = kind < 0.45 ? [0.6, 0.45, 0.34] : kind < 0.56 ? [0.6, 0.44, 0.52] : [0.42, 0.52, 0.34];
+      const crev = 0.7 + 0.3 * fbm(x * 0.35, z * 0.35, 2);
       c = c.map((a, i) => lerp(a, col[i] * crev, coral));
     }
     const grass = smooth(0.56, 0.62, fbm(x * 0.03 - 7, z * 0.03 + 3, 4)) * smooth(-0.8, -1.4, h) * smooth(-5, -3.5, h);
@@ -216,7 +217,8 @@ scene.add(sunLight, new THREE.HemisphereLight(0xa8cdf5, 0xd8c8a0, 1.0));
   for (let i = 0; i < p.count; i++) p.setY(i, lagoon.at(p.getX(i), p.getZ(i)));
   g.computeVertexNormals();
   const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 });
-  const albedo = texture(lagoon.albedo, uv());
+  // The same mapping as the water's (row 0 at minZ), not the plane's own uv.
+  const albedo = texture(lagoon.albedo, positionWorld.xz.sub(vec2(RECT[0], RECT[1])).div(vec2(RECT[2] - RECT[0], RECT[3] - RECT[1])));
   m.colorNode = albedo;
   const depth = max(float(0).sub(positionWorld.y), 0);
   m.emissiveNode = albedo.rgb.mul(water.nodes.caustics(positionWorld)).mul(water.uniforms.sunColor).mul(0.12)
