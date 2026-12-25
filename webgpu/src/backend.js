@@ -31,6 +31,12 @@ export async function pickBackend(params) {
     backend = 'webgpu-gl'; why = 'this browser has no WebGPU';
   } else if (xrModes.length && !hasXrGpu) {
     backend = 'webgpu-gl'; why = 'WebGPU is here, but not inside WebXR yet';
+  } else if (xrModes.length) {
+    // On hold (Dec 25): three r187 records each eye of a WebGPU session in a
+    // render bundle, which can't set the stencil reference the portal needs,
+    // so the session draws nothing. Headsets get WebGL2 until that is patched;
+    // ?gpu=webgpu still tries WebGPU.
+    backend = 'webgpu-gl'; why = 'WebGPU in WebXR is on hold, so WebGL2';
   } else {
     backend = 'webgpu'; why = xrModes.length ? 'WebGPU in WebXR' : 'WebGPU';
   }
