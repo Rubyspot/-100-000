@@ -73,7 +73,7 @@ export function makeGull(ctx = {}, options = {}) {
   let beakParam = 0;
   let bones = {};
   const rest = {};          // bone -> rest local quaternion
-  const jawAxis = new THREE.Vector3(1, 0, 0);
+  const jawAxis = new THREE.Vector3(1, 0, 0), neckAxis = new THREE.Vector3(1, 0, 0);
   const headRestInModel = new THREE.Quaternion();
   let lookTarget = null;
   const gazeQ = new THREE.Quaternion();
@@ -118,6 +118,8 @@ export function makeGull(ctx = {}, options = {}) {
     const modelInv = q1.copy(model.getWorldQuaternion(q4)).invert();
     const jawRest = bones.jaw.getWorldQuaternion(q2).premultiply(modelInv);
     jawAxis.set(1, 0, 0).applyQuaternion(jawRest.invert());
+    const neckRest = bones.neck.getWorldQuaternion(q2).premultiply(modelInv);
+    neckAxis.set(1, 0, 0).applyQuaternion(neckRest.invert());
     bones.head.getWorldQuaternion(headRestInModel).premultiply(modelInv);
 
     mixer = new THREE.AnimationMixer(model);
@@ -378,6 +380,9 @@ export function makeGull(ctx = {}, options = {}) {
       play(gull.carrying ? 'carry' : 'fly', { fade: 0.3 });
     }
     mixer.update(dt);
+    // standing, a gull holds its neck up
+    const pw = actions.perch.isRunning() ? actions.perch.getEffectiveWeight() : 0;
+    if (pw > 0) bones.neck.quaternion.multiply(q1.setFromAxisAngle(neckAxis, -0.75 * pw));
     gaze(dt);
     jaw(dt);
     flaps();

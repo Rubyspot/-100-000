@@ -325,7 +325,9 @@ for f in FEATHERS:
         card(f, nm + '_L', lift, f['slot'] + 't', f['slot'] + 'b', curl_up=0.035, curl_back=0.03)
     elif nm.startswith('sec'):
         i = int(nm[3:]) - 1
-        card(f, nm + '_L', 0.0035 + 0.0006 * i, 'St', 'Sb', curl_up=0.01)
+        rv = np.random.default_rng(200 + i)
+        f = dict(f, length=f['length'] * (1 + rv.uniform(-0.03, 0.03)))
+        card(f, nm + '_L', 0.0035 + 0.0006 * i, 'St', 'Sb', curl_up=0.012)
     else:
         i = int(nm[3:]) - 1
         card(f, nm + '_L', 0.0105 + 0.0006 * i, 'Tt', 'Tb', curl_up=0.01)
@@ -333,8 +335,8 @@ for f in FEATHERS:
 # covert sheets over the arm and hand: upper (grey) and under (white)
 LE = np.array([[0.030, 0.041, 0.080], [0.150, 0.045, 0.083], [0.292, 0.049, 0.090],
                [0.380, 0.043, 0.066], [0.452, 0.037, 0.040]])
-TE = np.array([[0.030, 0.034, -0.050], [0.150, 0.038, -0.058], [0.292, 0.043, 0.004],
-               [0.380, 0.038, -0.022], [0.452, 0.033, -0.012]])
+TE = np.array([[0.030, 0.034, -0.050], [0.150, 0.038, -0.054], [0.292, 0.043, -0.010],
+               [0.380, 0.038, -0.012], [0.450, 0.035, 0.026]])
 NS, NCH = 30, 7
 
 
@@ -352,7 +354,7 @@ def wing_weights(x):
     w_hand = smooth(wx - 0.02, wx + 0.02, x)
     w_up = 1 - w_fore - w_hand
     w_body = 1 - smooth(0.035, 0.075, x)
-    w = {'upperarm_L': w_up * (1 - w_body), 'forearm_L': w_fore * (1 - w_body), 'hand_L': w_hand * (1 - w_body), 'body': w_body}
+    w = {'covU_L': w_up * (1 - w_body), 'covF_L': w_fore * (1 - w_body), 'covH_L': w_hand * (1 - w_body), 'body': w_body}
     return {k: v for k, v in w.items() if v > 1e-3}
 
 
@@ -366,7 +368,7 @@ for side, key in ((1, 'covert_top'), (-1, 'covert_bot')):
         for j in range(NCH + 1):
             c = j / NCH
             p = le + (te - le) * c
-            th = 0.0085 * math.sqrt(max(1 - c, 0)) * (1 - 0.4 * s) * math.sin(math.pi * min(c * 3.5, 1) / 2 + 0.6)
+            th = 0.0085 * math.sqrt(max(1 - c, 0)) * (1 - 0.4 * s) * math.sin(math.pi / 2 * min(c / 0.22, 1)) ** 0.7
             if side > 0:
                 p = p + np.array([0, th + 0.0105 * c, 0])
             else:
@@ -423,6 +425,11 @@ for s, sx in (('_L', 1), ('_R', -1)):
     bone('upperarm' + s, G.SHOULDER * m, G.ELBOW * m, 'body')
     bone('forearm' + s, G.ELBOW * m, G.WRIST * m, 'upperarm' + s)
     bone('hand' + s, G.WRIST * m, G.HANDTIP * m, 'forearm' + s)
+    # the covert sheet rides on its own copies of the arm bones, so a folded
+    # wing can shrink it out of the way
+    bone('covU' + s, G.SHOULDER * m, G.ELBOW * m, 'upperarm' + s)
+    bone('covF' + s, G.ELBOW * m, G.WRIST * m, 'forearm' + s)
+    bone('covH' + s, G.WRIST * m, G.HANDTIP * m, 'hand' + s)
     for f in FEATHERS:
         bone(f['name'] + s, f['base'] * m, (f['base'] + f['dir'] * f['length']) * m, f['bone'] + s)
     bone('thigh' + s, G.HIP * m, G.ANKLE * m, 'body')
@@ -523,6 +530,9 @@ def make_action(name, frames, fps, pose_fn, loop):
                 R = np.eye(3)
             pb.rotation_quaternion = local_quat(pb.name, R)
             pb.keyframe_insert('rotation_quaternion', frame=1 + k * step)
+            if pb.name.startswith('cov'):
+                pb.scale = (pose.get('_scale', {}).get(pb.name, 1.0),) * 3
+                pb.keyframe_insert('scale', frame=1 + k * step)
             if pb.name in pose.get('_loc', {}):
                 t = np.asarray(pose['_loc'][pb.name])
                 M = REST[pb.name]
@@ -531,6 +541,7 @@ def make_action(name, frames, fps, pose_fn, loop):
         for pb in arm.pose.bones:
             pb.rotation_quaternion = (1, 0, 0, 0)
             pb.location = (0, 0, 0)
+            pb.scale = (1, 1, 1)
     ACTIONS.append(dict(name=name, duration=frames / fps, loop=loop))
     return act
 
@@ -545,6 +556,10 @@ def mirror_pose(pose):
     for k in list(pose.keys()):
         if k.endswith('_L'):
             pose[k[:-2] + '_R'] = MIRROR @ pose[k] @ MIRROR
+    sc = pose.get('_scale', {})
+    for k in list(sc):
+        if k.endswith('_L'):
+            sc[k[:-2] + '_R'] = sc[k]
     return pose
 
 
@@ -615,7 +630,7 @@ def hover(u):
     p = flap_pose(u, top=55, bot=-42, D=0.52, fold=1.5, twist=2.0, spread=2.6, slot=24, bob=0.012,
                   pitch=20, sweep0=-2)
     legs_down(p, fwd=18)
-    tail_fan(p, 22, pitch=-14 + 3 * math.sin(2 * math.pi * u))
+    tail_fan(p, 15, pitch=-14 + 3 * math.sin(2 * math.pi * u))
     return mirror_pose(p)
 
 
@@ -643,7 +658,7 @@ def blend_pose(a, b, t):
     """Slerp every rotation and lerp root location between two poses."""
     out = {}
     for k in set(a) | set(b):
-        if k == '_loc':
+        if k in ('_loc', '_scale'):
             continue
         qa = Matrix(a.get(k, np.eye(3)).tolist()).to_quaternion()
         qb = Matrix(b.get(k, np.eye(3)).tolist()).to_quaternion()
@@ -651,6 +666,8 @@ def blend_pose(a, b, t):
     la = a.get('_loc', {}).get('root', [0, 0, 0])
     lb = b.get('_loc', {}).get('root', [0, 0, 0])
     out['_loc'] = {'root': list(np.array(la) * (1 - t) + np.array(lb) * t)}
+    sa, sb = a.get('_scale', {}), b.get('_scale', {})
+    out['_scale'] = {k: sa.get(k, 1.0) * (1 - t) + sb.get(k, 1.0) * t for k in set(sa) | set(sb)}
     return out
 
 
@@ -737,14 +754,15 @@ def fold_pose(k=1.0, breathe=0.0):
     Each feather is turned back to lie along the folded arm."""
     s_up, s_fo, s_ha = 58 * k, -118 * k, 141 * k
     p = {}
-    p['upperarm_L'] = wing(-18 * k, s_up, float(os.environ.get('TW', 30)) * k, bone_dir('upperarm_L'))
+    p['upperarm_L'] = wing(-8 * k, s_up, float(os.environ.get('TW', 30)) * k, bone_dir('upperarm_L'))
+    p['_scale'] = {'covU_L': 1 - 0.12 * k, 'covF_L': 1 - 0.40 * k, 'covH_L': 1 - 0.70 * k}
     p['forearm_L'] = wing(4 * k, s_fo, 0, bone_dir('forearm_L'))
     p['hand_L'] = wing(-3 * k, s_ha, -6 * k, bone_dir('hand_L'))
     tot = {'upperarm': s_up, 'forearm': s_up + s_fo, 'hand': s_up + s_fo + s_ha}
     for i, f in enumerate(FEATHERS):
         az = azimuth(f['dir']) - tot[f['bone']]
         nm = f['name']
-        target = -97 - (2.0 * i if nm.startswith('prim') else 0)
+        target = -96 - (0.7 * i if nm.startswith('prim') else 0)
         if nm.startswith('sec'):
             target = -93 - 0.6 * (int(nm[3:]))
         if nm.startswith('ter'):

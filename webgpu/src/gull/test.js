@@ -219,3 +219,4 @@ if (fixed != null) { window.step(fixed); window.ready = true; } else {
   });
   window.ready = true;
 }
+window.setOrbit = (yaw, pitch, dist) => { orbitYaw = yaw; orbitPitch = pitch; orbitDist = dist; };

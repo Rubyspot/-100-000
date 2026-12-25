@@ -44,7 +44,7 @@ for (const anim of root.listAnimations()) {
     const name = node ? node.getName() : '';
     const p = ch.getTargetPath();
     const keep = (isHead ? headBones.has(name) : !headBones.has(name))
-      && (p === 'rotation' || (p === 'translation' && (name === 'root' || name === 'neck')));
+      && (p === 'rotation' || (p === 'translation' && (name === 'root' || name === 'neck')) || (p === 'scale' && name.startsWith('cov')));
     if (!keep) {
       const s = ch.getSampler();
       ch.dispose();
