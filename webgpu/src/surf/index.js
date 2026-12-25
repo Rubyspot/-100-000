@@ -99,6 +99,8 @@ export function createSurf(ctx) {
     { id: 'big', title: 'Big', sub: 'Overhead, hollow, fast.', color: '#ff4fa3', pos: [0.27, 0, 0] },
     { id: 'exit', title: 'Exit', color: '#4fd6ff', pos: [0, -0.2, 0.02], width: 0.14 },
   ]);
+  // Drawn over the board's nose, which they float just above.
+  for (const b of menu.list) { b.mesh.material.depthTest = false; b.mesh.renderOrder = 60; }
   const menuBtn = createButtons([{ id: 'menu', title: 'Levels', color: '#4fd6ff', pos: [0, 0, 0], width: 0.12 }]);
 
   // Hands and controllers to see (and to poke the buttons with).
@@ -512,8 +514,9 @@ export function createSurf(ctx) {
 
     // Menu buttons float in front of the board; the Levels button low to the left.
     if (menu.group.visible) {
-      menu.group.position.set(player.x + nx * 0.95, player.y + st.eye - 0.05, player.z + nz * 0.95);
-      menu.group.rotation.set(-0.15, theta, 0, 'YXZ');
+      // Below the title callout (which sits a little under the eye line), tipped up toward the eyes.
+      menu.group.position.set(player.x + nx * 1.0, player.y + st.eye - 0.27, player.z + nz * 1.0);
+      menu.group.rotation.set(-0.26, theta, 0, 'YXZ');
     }
     if (menuBtn.group.visible) {
       const lx = -nz, lz = nx;  // to the player's left
