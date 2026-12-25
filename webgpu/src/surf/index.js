@@ -200,7 +200,7 @@ export function createSurf(ctx) {
 
   function placeAtLineup() {
     Object.assign(player, { x: LINEUP.x, z: LINEUP.z, v: 0, phi: Math.PI / 2, phiP: Math.PI / 2, wave: null, X: 0, wobble: 0, tilt: 0, carve: 0, omega: 0, thrust: 0 });
-    st.eyeTarget = EYE_PRONE; st.standK = 0; st.rideT = 0; st.barrel = 0; st.catchK = 0; st.waveSaid = null;
+    st.eyeTarget = EYE_PRONE; st.standK = 0; st.rideT = 0; st.stood = false; st.barrel = 0; st.catchK = 0; st.waveSaid = null;
     world.dolphins.visitor = null;
     input.markLying();
     body.set = false;
@@ -266,7 +266,8 @@ export function createSurf(ctx) {
   function endRide(ok, reason) {
     const t = st.rideT;
     const prev = best[levelId] || 0;
-    const isBest = t > prev + 0.05;
+    // Only a ride you stood up for counts.
+    const isBest = st.stood && t > prev + 0.05;
     if (isBest) { best[levelId] = +t.toFixed(1); saveBest(); }
     st.result = { level: levelId, time: +t.toFixed(2), best: best[levelId] || 0, isBest, ok, reason: reason || '' };
     if (ok) {
@@ -401,7 +402,7 @@ export function createSurf(ctx) {
         player.phi += (player.phiP - 1.0 - player.phi) * Math.min(1, dt * 4);
         if (xr) body.yStand = Math.max(body.yStand, input.head.y);
         if (now - st.since > 0.6) {
-          st.state = 'ride'; st.since = now; input.markStanding();
+          st.state = 'ride'; st.since = now; st.stood = true; input.markStanding();
           hud.message('RIDE IT!', 'Hands up and down to lean, forward and back to turn', { now, hold: 3 });
         }
         break;
