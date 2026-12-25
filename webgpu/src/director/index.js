@@ -271,6 +271,16 @@ room.onLastPose = () => host.offerVideo();
 // drawn hands. What the parts have made already is found again at once.
 await hands.ready;
 await renderer.compileAsync(scene, camera).catch((err) => console.warn('[director] shaders will be made as they are drawn:', err));
+// The games' environment maps: three's PMREM generator makes one the first
+// time a game's scene is drawn (while Jane talks). One small one now makes
+// its shaders, and the generator is kept so that they stay made.
+try {
+  const sky = new THREE.DataTexture(new Uint8Array(64 * 32 * 4).fill(128), 64, 32);
+  sky.mapping = THREE.EquirectangularReflectionMapping;
+  sky.needsUpdate = true;
+  window.__pmremWarm = { gen: new THREE.PMREMGenerator(renderer) };
+  window.__pmremWarm.map = window.__pmremWarm.gen.fromEquirectangular(sky);
+} catch (err) { console.warn('[director] environment shaders will be made later:', err.message || err); }
 // The video loads behind the start card.
 shell.load('video').then((v) => v.preload()).catch((err) => console.warn('[director] video:', err));
 window.__director = { shell, flow, get opening() { return opening; }, get room() { return room; }, get host() { return host; }, get gamesReady() { return gamesReady; }, choose, begin };
