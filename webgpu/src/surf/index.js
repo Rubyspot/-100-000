@@ -602,9 +602,9 @@ export function createSurf(ctx) {
 
   // ---------- module API ----------
   const ready = (async () => {
+    // The HUD and the fade go on the shared camera only while surf runs (start/stop).
     hud = createHud(camera);
-    hud.setVisible(false);
-    camera.add(fade);
+    camera.remove(hud.root);
     scene.add(menu.group, menuBtn.group);
     menuBtn.group.visible = false;
     await renderer.compileAsync(scene, camera).catch((e) => console.warn('[surf] compile', e));
@@ -620,6 +620,7 @@ export function createSurf(ctx) {
       if (!scene.children.includes(rig)) scene.add(rig);
       makeHandViews();
       for (const hv of handViews) { rig.add(hv.hand); rig.add(hv.grip); }
+      camera.add(hud.root, fade);
       hud.setVisible(true);
       input.recenter();
       addEventListener('keydown', onKey);
@@ -635,7 +636,8 @@ export function createSurf(ctx) {
       running = false;
       // The fade sphere sits on the shared camera: never leave it showing.
       fadeV = fadeGoal = 0; fadeDone = null; fade.visible = false;
-      hud && hud.setVisible(false);
+      if (hud) camera.remove(hud.root);
+      camera.remove(fade);
       for (const hv of handViews) { rig.remove(hv.hand); rig.remove(hv.grip); }
       removeEventListener('keydown', onKey);
       renderer.domElement.removeEventListener('pointerdown', onPD);

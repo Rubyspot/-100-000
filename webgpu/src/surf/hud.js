@@ -117,7 +117,7 @@ export function createHud(camera) {
       if (msgDirty) { drawCall(); msgDirty = false; }
     },
     setVisible(v) { root.visible = v; },
-    dispose() { camera.remove(root); for (const p of [call, strip]) { p.tex.dispose(); p.mesh.geometry.dispose(); p.mesh.material.dispose(); } },
+    dispose() { if (root.parent) root.parent.remove(root); for (const p of [call, strip]) { p.tex.dispose(); p.mesh.geometry.dispose(); p.mesh.material.dispose(); } },
   };
 }
 
