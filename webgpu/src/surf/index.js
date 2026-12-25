@@ -100,7 +100,8 @@ export function createSurf(ctx) {
     { id: 'exit', title: 'Exit', color: '#4fd6ff', pos: [0, -0.2, 0.02], width: 0.14 },
   ]);
   // Drawn over the board's nose, which they float just above.
-  for (const b of menu.list) { b.mesh.material.depthTest = false; b.mesh.renderOrder = 60; }
+  // They write depth, and the hands draw after them (renderOrder 70), so a finger in front of a card stays visible.
+  for (const b of menu.list) { b.mesh.material.depthTest = false; b.mesh.material.depthWrite = true; b.mesh.renderOrder = 60; }
   const menuBtn = createButtons([{ id: 'menu', title: 'Levels', color: '#4fd6ff', pos: [0, 0, 0], width: 0.12 }]);
 
   // Hands and controllers to see (and to poke the buttons with).
@@ -116,10 +117,12 @@ export function createSurf(ctx) {
       const joints = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 6), skin, 25);
       joints.frustumCulled = false;
       joints.count = 0;
+      joints.renderOrder = 70;
       hand.add(joints);
       const grip = renderer.xr.getControllerGrip(i);
       const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.022, 0.08, 4, 10), ctrlMat);
       body.rotation.x = Math.PI / 2 - 0.5;
+      body.renderOrder = 70;
       grip.add(body);
       const tip = new THREE.Object3D(); tip.position.set(0, -0.01, -0.06); grip.add(tip);
       handViews.push({ hand, joints, grip, tip });
