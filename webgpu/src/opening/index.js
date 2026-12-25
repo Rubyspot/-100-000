@@ -138,7 +138,7 @@ export function createOpening(ctx) {
   function beginScan(f) {
     s.passthrough = !!f.session && f.session.environmentBlendMode !== 'opaque';
     quiet.visible = !s.passthrough;
-    grab.occlude = s.passthrough;
+    grab.occlude = s.passthrough; // until the portal is behind the player: the page draws hands from there
     if (!s.passthrough) {
       quiet.place(player.eye, player.ahead);
       quiet.surfaces(scan);
@@ -422,6 +422,7 @@ export function createOpening(ctx) {
       s.dimTo = 0; s.dim = 0; portal.dim = 0;
       surfaces.group.visible = false;
       quiet.visible = false;
+      grab.occlude = false;
       ctx.onEnter?.();
     }
     if (s.entered) portal.level = 1 - smooth(since(s.entered) / 1.0);
@@ -430,6 +431,7 @@ export function createOpening(ctx) {
   function finish() {
     if (s.phase === 'done') return;
     if (!s.entered) { s.entered = s.t; ctx.onEnter?.(); }
+    grab.occlude = false;
     go('done');
     portal.close();
     bird?.hide();

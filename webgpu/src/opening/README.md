@@ -54,7 +54,8 @@ opening.update({ time, dt, frame, ref, session });   // the contract's f
   Pro, a VR session, a flat page). The module then shows its own living room
   (1.8 MB, loaded only there); show drawn hands from the start. With
   passthrough the real hands are in front of the bill and the gull by
-  themselves (a depth-only copy), so don't draw hands before `onEnter`.
+  themselves (a depth-only copy), so don't draw hands before `onEnter`. From
+  there on the copy is gone, and your drawn hands take over.
 - `skip()` goes straight to the end (all callbacks come), `stop()` puts
   everything away, `start()` plays it again, `dispose()` frees it.
 - The gull is lit by the scene's lights. It is `../gull/`; pass
@@ -87,6 +88,13 @@ outline and stay clear of furniture. Before a desk or a sofa the portal goes
 up and gets smaller; over a screen or a picture it stands just in front of it.
 Walls come from the headset's room setup when there is one, otherwise from
 the rays alone, so no setup is needed.
+
+## With `?direct=1`
+
+There (`core/direct.js`) each material writes the finished picture into the
+headset's layer. Light over the dimmed real room then comes out weaker than in
+three's own 16-bit buffer; `lightOut` in `portal.js` sees which of the two its
+shader is made for and makes up for it, so both look the same.
 
 ## Cost
 

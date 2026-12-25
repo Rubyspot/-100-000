@@ -190,8 +190,7 @@ export function createGrab({ parent, toRoom, element = null }) {
       for (const [key, h] of sources) if (!h.seen && h.kind !== 'hand') sources.delete(key); // a gaze pinch is a new source each time
     } else sources.clear();
     if (screen.down) list.push(screen.state);
-    drawHand(0, hands[0]);
-    drawHand(1, hands[1]);
+    if (occluder.visible) { drawHand(0, hands[0]); drawHand(1, hands[1]); }
     return list;
   }
 
