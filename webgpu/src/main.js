@@ -107,7 +107,7 @@ camera.position.set(0, 1.6, 0);
 rig.add(camera);
 
 // Ilia's 360 render all round, outside the room's windows and doorway.
-new THREE.TextureLoader().loadAsync('./assets/outside.jpg').then((tex) => {
+new THREE.TextureLoader().loadAsync('../assets/outside.jpg').then((tex) => {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.mapping = THREE.EquirectangularReflectionMapping;
   scene.background = tex;
@@ -140,7 +140,7 @@ function loadSizes() {
 }
 
 // ---------- money rain ----------
-const billTexture = await new THREE.TextureLoader().loadAsync('./assets/bill-100.jpg');
+const billTexture = await new THREE.TextureLoader().loadAsync('../assets/seagull/bill-100.jpg');
 billTexture.colorSpace = THREE.SRGBColorSpace;
 billTexture.anisotropy = 4;
 const BILLS = opts.bills === 'auto' ? (isWebGPU ? 12000 : 3000) : +opts.bills;

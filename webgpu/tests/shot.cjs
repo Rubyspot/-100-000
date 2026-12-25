@@ -5,7 +5,7 @@ const { chromium } = require('playwright');
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   page.on('console', (m) => console.log('[console]', m.type(), m.text().slice(0, 300)));
   page.on('pageerror', (e) => console.log('[pageerror]', e.message));
-  await page.goto('http://localhost:8124/' + q);
+  await page.goto('http://localhost:8124/webgpu/' + q);
   await page.waitForFunction(() => !document.getElementById('enter').disabled, null, { timeout: 180000 });
   console.log('status:', await page.textContent('#status'), '|', await page.textContent('#gpu'));
   await page.click('#enter');

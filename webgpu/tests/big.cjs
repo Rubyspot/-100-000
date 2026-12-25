@@ -7,7 +7,7 @@ const { chromium } = require('playwright');
   page.on('pageerror', (e) => { if (n++ < 3) console.log('[pageerror]', e.stack.slice(0, 600)); });
   page.on('console', (m) => { const t = m.text(); if (m.type() === 'error' || /crispy\] backend/.test(t)) console.log('[console]', m.type(), t.slice(0, 300)); });
   const t0 = Date.now();
-  await page.goto('http://localhost:8124/' + q);
+  await page.goto('http://localhost:8124/webgpu/' + q);
   await page.waitForFunction(() => !document.getElementById('enter').disabled, null, { timeout: 400000 });
   console.log('loaded in', ((Date.now() - t0) / 1000).toFixed(0), 's;', await page.textContent('#status'));
   console.log(await page.evaluate(() => { const w = window.crispy.world; return `room ${w.roomCount} jane ${w.janeCount}`; }));

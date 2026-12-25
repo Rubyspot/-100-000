@@ -6,7 +6,7 @@ const { chromium } = require('playwright');
   let n = 0;
   page.on('pageerror', (e) => { if (n++ < 2) console.log('[pageerror]', e.stack.slice(0, 1500)); });
   page.on('console', (m) => { const t = m.text(); if (/crispy|error/i.test(t) && !/GPU stall/.test(t)) console.log('[console]', t.slice(0, 300)); });
-  await page.goto('http://localhost:8124/' + q);
+  await page.goto('http://localhost:8124/webgpu/' + q);
   await page.waitForFunction(() => !document.getElementById('enter').disabled, null, { timeout: 240000 });
   await page.click('#enter');
   await page.waitForTimeout(4000);

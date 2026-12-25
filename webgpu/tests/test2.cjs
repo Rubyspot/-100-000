@@ -5,7 +5,7 @@ const { chromium } = require('playwright');
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.on('console', (m) => { const t = m.text(); if (!/GPU stall|ReadPixels|debug/.test(t)) console.log('[console]', m.type(), t.slice(0, 250)); });
   page.on('pageerror', (e) => console.log('[pageerror]', e.message));
-  await page.goto('http://localhost:8124/' + q);
+  await page.goto('http://localhost:8124/webgpu/' + q);
   await page.waitForFunction(() => !document.getElementById('enter').disabled, null, { timeout: 240000 });
   await page.screenshot({ path: `/tmp/t/${tag}-card.png` });
   console.log('link:', await page.inputValue('#link'));
