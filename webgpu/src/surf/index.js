@@ -17,9 +17,10 @@
 //   surf.update(f);                 // each frame
 //   surf.stop(); surf.dispose();
 import * as THREE from 'three/webgpu';
-import { createSky, SUN_DIR, SUN_COLOR } from './sky.js';
+import { createSky, SUN_DIR, SUN_COLOR, HAZE } from './sky.js';
 import { createSea, LEVELS, BREAK_Z } from './sea.js';
 import { createWorld } from './world.js';
+import { bakeSeabed } from './terrain.js';
 import { makeBoard } from './board.js';
 import { createInput } from './input.js';
 import { createHud, createButtons, fmtTime } from './hud.js';
@@ -39,11 +40,12 @@ const ease = (t) => { const u = clamp(t, 0, 1); return u * u * (3 - 2 * u); };
 const BEST_KEY = 'crispy-surf-best';
 
 // Per level: how long you have to stand once the wave has you, how much the
-// board wobbles, and how much a hard turn needs you to lean into it.
+// board wobbles, how much a hard turn needs you to lean into it, and how fast
+// you must be paddling (a share of the wave's speed) when its face lifts you.
 const FEEL = {
-  mellow: { window: 3.2, wobble: 0.55, lean: 0.35 },
-  classic: { window: 2.2, wobble: 1.0, lean: 0.5 },
-  big: { window: 1.6, wobble: 1.25, lean: 0.6 },
+  mellow: { window: 3.2, wobble: 0.55, lean: 0.35, need: 0.32 },
+  classic: { window: 2.2, wobble: 1.0, lean: 0.5, need: 0.42 },
+  big: { window: 1.6, wobble: 1.25, lean: 0.6, need: 0.46 },
 };
 
 export function createSurf(ctx) {
@@ -60,12 +62,15 @@ export function createSurf(ctx) {
   scene.add(sky.dome);
   scene.environment = sky.texture;
   scene.environmentIntensity = 0.6;
+  const underFog = new THREE.FogExp2(0x0a5a70, 0.075);
   const sunLight = new THREE.DirectionalLight(SUN_COLOR, 2.2);
   sunLight.position.copy(SUN_DIR).multiplyScalar(100);
   scene.add(sunLight, new THREE.HemisphereLight(0xbfe6ff, 0xe8d6b0, 0.7));
 
   let levelId = (O.level && LEVELS[O.level]) ? O.level : (params.get('level') in LEVELS ? params.get('level') : 'mellow');
-  const sea = createSea({ sky, level: LEVELS[levelId] });
+  // The ocean is the shared water (?water=own: the stand-in sea), with the reef in its seabed maps.
+  const shared = params.get('water') !== 'own';
+  const sea = createSea({ sky, level: LEVELS[levelId], renderer, shared, seabed: shared ? bakeSeabed() : null });
   scene.add(sea.group);
   if (debug) window.__sea = sea;
   const world = createWorld({ uUnder: sea.uUnder });
@@ -146,7 +151,7 @@ export function createSurf(ctx) {
 
   // ---------- state ----------
   const player = { x: LINEUP.x, z: LINEUP.z, y: 0, v: 0, phi: Math.PI / 2, phiP: Math.PI / 2, wave: null, X: 0, wobble: 0, tilt: 0, carve: 0, omega: 0, minPhi: 0, prevHigh: false, thrust: 0 };
-  const st = { state: 'menu', since: 0, nextWaveAt: Infinity, catchK: 0, eye: EYE_PRONE, eyeTarget: EYE_PRONE, rideT: 0, barrel: 0, waveSaid: null, standK: 0, under: 0, result: null };
+  const st = { state: 'menu', since: 0, nextWaveAt: Infinity, catchK: 0, eye: EYE_PRONE, eyeTarget: EYE_PRONE, rideT: 0, barrel: 0, waveSaid: null, standK: 0, under: false, result: null };
   let best = {};
   try { best = JSON.parse(localStorage.getItem(BEST_KEY) || '{}') || {}; } catch { best = {}; }
   let running = false, now = 0, nStrokes = 0, nPush = 0;
@@ -195,7 +200,7 @@ export function createSurf(ctx) {
 
   function placeAtLineup() {
     Object.assign(player, { x: LINEUP.x, z: LINEUP.z, v: 0, phi: Math.PI / 2, phiP: Math.PI / 2, wave: null, X: 0, wobble: 0, tilt: 0, carve: 0, omega: 0, thrust: 0 });
-    st.eyeTarget = EYE_PRONE; st.standK = 0; st.rideT = 0; st.barrel = 0; st.catchK = 0; st.waveSaid = null;
+    st.eyeTarget = EYE_PRONE; st.standK = 0; st.rideT = 0; st.stood = false; st.barrel = 0; st.catchK = 0; st.waveSaid = null;
     world.dolphins.visitor = null;
     input.markLying();
     body.set = false;
@@ -261,7 +266,8 @@ export function createSurf(ctx) {
   function endRide(ok, reason) {
     const t = st.rideT;
     const prev = best[levelId] || 0;
-    const isBest = t > prev + 0.05;
+    // Only a ride you stood up for counts.
+    const isBest = st.stood && t > prev + 0.05;
     if (isBest) { best[levelId] = +t.toFixed(1); saveBest(); }
     st.result = { level: levelId, time: +t.toFixed(2), best: best[levelId] || 0, isBest, ok, reason: reason || '' };
     if (ok) {
@@ -325,14 +331,14 @@ export function createSurf(ctx) {
       case 'paddle': {
         // Prone: strokes push the board; a stronger stroke on one side turns it.
         for (const s of inp.strokes) {
-          player.thrust += s.power * 2.4;
+          player.thrust += s.power * 1.5;
           player.phiP = clamp(player.phiP - s.side * s.power * 0.07, Math.PI / 2 - 0.6, Math.PI / 2 + 0.6);
           audio.resume(); audio.splash(s.power);
           strokeSplash(s.side, s.power);
         }
         const apply = player.thrust * Math.min(1, dt * 5);
         player.thrust -= apply;
-        player.v = Math.max(0, player.v + apply - player.v * 0.85 * dt);
+        player.v = Math.max(0, player.v + apply - player.v * 0.9 * dt);
         player.phiP += (Math.PI / 2 - player.phiP) * Math.min(1, dt * 0.15);
         player.phi = player.phiP;
         let push = 0, X = 99, s = null;
@@ -352,9 +358,10 @@ export function createSurf(ctx) {
         if (w && w !== st.waveSaid && X < 30 && X > 0) { st.waveSaid = w; hud.message('WAVE!', 'Look back. Get ready to paddle', { now, hold: 2.5 }); audio.caught(); }
         if (w && X < 16 && X > 0.3) {
           if (st.state !== 'paddle') { st.state = 'paddle'; st.since = now; hud.message('PADDLE!', 'Pull your hands back through the water', { now, hold: 3 }); }
-          const rel = (player.v + push) / lv.c;
-          st.catchK = s && s.hFrac > 0.12 ? clamp(rel / 0.8, 0, 1) : clamp(player.v / 3.2, 0, 1) * 0.6;
-          if (s && X < 6 && s.hFrac > 0.15 && rel > 0.8 && s.b < 0.98) {
+          // Catching: paddling fast enough when the face lifts you.
+          const need = lv.c * FEEL[levelId].need;
+          st.catchK = clamp(player.v / need, 0, 1);
+          if (s && X < 5 && s.hFrac > 0.3 && player.v >= need && s.b < 0.98) {
             player.wave = w; player.X = X; player.v = Math.max(player.v + push, lv.c * 1.05);
             st.state = 'catch'; st.since = now; st.catchK = 1; st.rideT = 0;
             hud.message('STAND UP!', 'Push both hands down', { color: hud.COLORS.MINT, now, hold: FEEL[levelId].window });
@@ -368,7 +375,7 @@ export function createSurf(ctx) {
           st.nextWaveAt = now + 2.5;
         } else if (st.state === 'paddle' && !w) { st.state = 'lineup'; st.nextWaveAt = now + 2; }
         if (st.state === 'lineup' && !w && st.nextWaveAt === Infinity) st.nextWaveAt = now + 2;
-        hud.meter(st.state === 'paddle' ? st.catchK : null, 'MATCH THE WAVE');
+        hud.meter(st.state === 'paddle' ? st.catchK : null, 'PADDLE SPEED');
         break;
       }
       case 'catch': {
@@ -395,7 +402,7 @@ export function createSurf(ctx) {
         player.phi += (player.phiP - 1.0 - player.phi) * Math.min(1, dt * 4);
         if (xr) body.yStand = Math.max(body.yStand, input.head.y);
         if (now - st.since > 0.6) {
-          st.state = 'ride'; st.since = now; input.markStanding();
+          st.state = 'ride'; st.since = now; st.stood = true; input.markStanding();
           hud.message('RIDE IT!', 'Hands up and down to lean, forward and back to turn', { now, hold: 3 });
         }
         break;
@@ -495,6 +502,11 @@ export function createSurf(ctx) {
     const surfY = sea.heightAt(camW.x, camW.z);
     const under = camW.y < surfY - 0.02;
     sea.uUnder.value = under ? 1 : 0;
+    if (under !== st.under) {
+      // Under water: the fog and the water's own fog turn to its blue.
+      scene.fog = under ? underFog : null;
+      if (sea.water) { sea.water.uniforms.fogColor.value.copy(under ? underFog.color : HAZE); sea.water.uniforms.fogDensity.value = under ? 0.06 : 0.0009; }
+    }
     st.under = under;
 
     // Menu buttons float in front of the board; the Levels button low to the left.
@@ -510,7 +522,7 @@ export function createSurf(ctx) {
     }
 
     // ---------- the world moves on ----------
-    sea.update(camW, now);
+    sea.update(camW, now, camera);
     near.x = Math.max(player.x - 10, -40); near.z = Math.min(player.z, LINEUP.z);
     world.update(dt, now, near);
     for (const d of world.dolphins.list) {
@@ -570,7 +582,7 @@ export function createSurf(ctx) {
       if ((st.state === 'paddle' || (st.state === 'lineup' && w && player.z - w.z < 16)) && now > nextStroke) {
         inp.strokes.push({ side, power: pp }); side = -side; nextStroke = now + 0.6;
       }
-      if (st.state === 'catch' && now - st.since > 0.5) inp.pushUp = true;
+      if (st.state === 'catch' && now - st.since > 0.5 && !params.has('nostand')) inp.pushUp = true;
       if (st.state === 'ride' && player.wave) {
         // Stay mid-face: steer up when low, down when high; keep heading near 0.4.
         const s = sea.surfaceOn(player.wave, player.x, player.X);
