@@ -94,6 +94,14 @@ the rays alone, so no setup is needed.
 sparks, ring and note), no render targets, no screen copies. `update()` takes
 0.1 to 0.6 ms on a desktop CPU; it makes no garbage worth a pause.
 
+On a Quest whose room setup was done, the ripple and the portal's light also
+run over the headset's mesh of the room: 17,000 to 87,000 triangles in Meta's
+sample rooms, twice while the ripple runs. That light covers most of the
+picture and is the dearest part of it all, so its shader works out the ripple
+only while there is one, and only the fronts of things are lit. At a Quest 3's
+picture size every pixel is shaded 2.3 to 2.7 times on average while the
+portal opens, the world behind it not counted.
+
 Without passthrough the living room adds 3 draw calls, 25,000 triangles and
 some 80 MB of textures (two more passes over its furniture while the ripple
 runs).

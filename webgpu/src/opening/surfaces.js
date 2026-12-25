@@ -7,7 +7,7 @@
 // All geometry is in the opening's space (metres, y up, floor at 0).
 import * as THREE from 'three/webgpu';
 import {
-  Fn, abs, atan, clamp, cos, cross, dFdx, dFdy, dot, exp, float, floor, fract, hash, instanceIndex, instancedBufferAttribute,
+  Fn, If, abs, atan, clamp, cos, cross, dFdx, dFdy, dot, exp, float, floor, fract, hash, instanceIndex, instancedBufferAttribute,
   fwidth, length, max, min, mix, normalize, positionGeometry, pow, select, sin, smoothstep, step, uniform, uniformArray, varying, vec2, vec3, vec4,
 } from 'three/tsl';
 import { GLOW, GOLD, PINK, WHITE_HOT, glowOut } from './portal.js';
@@ -30,42 +30,54 @@ export function createSurfaces({ parent, portal }) {
 
   // ---------- ripple and light, one material for every surface ----------
 
+  // One side only: light on the back of a sofa would shine through the sofa.
   const material = new THREE.MeshBasicNodeMaterial({
-    ...GLOW, side: THREE.DoubleSide, stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc,
+    ...GLOW, side: THREE.FrontSide, stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc,
   });
   {
     const at = varying(positionGeometry, 'vSurface');
-    const n = normalize(cross(dFdx(at), dFdy(at)));
-    // The ripple: a thin bright front with finer ones after it, and glitter.
-    const dist = length(at.sub(u.origin));
-    const x = u.wave.sub(dist);
-    const passed = smoothstep(-0.004, 0.004, x);
-    const front = exp(x.mul(x).mul(-1 / (0.021 * 0.021))).add(exp(abs(x).div(-0.075)).mul(0.22));
-    const after = pow(cos(x.mul(Math.PI * 2 / 0.13)).mul(0.5).add(0.5), 26).mul(exp(x.div(-0.22))).mul(passed);
-    const veil = exp(x.div(-0.3)).mul(passed).mul(0.09);
-    // Measuring lines behind it, 20 cm apart: they show the shape of things.
-    const cells = at.div(0.2).toVar(), wide = max(fwidth(cells), 0.0001).toVar();
-    const off = abs(fract(cells.sub(0.5)).sub(0.5));
-    const line = smoothstep(wide.mul(1.5).add(0.006), wide.mul(0.3).add(0.004), off)
-      .mul(smoothstep(0.9, 0.6, abs(n))).mul(min(vec3(1), float(0.06).div(wide)));
-    const grid = max(line.x, max(line.y, line.z)).mul(exp(x.div(-0.62))).mul(passed);
-    const cell = at.div(0.042);
-    const id = floor(cell).toVar();
-    const seed = hash(id.x.add(id.y.mul(157)).add(id.z.mul(113)).add(40000));
-    const bead = smoothstep(0.30, 0.12, length(fract(cell).sub(0.5)));
-    const glitter = bead.mul(step(0.86, seed)).mul(exp(x.div(-0.55))).mul(passed).mul(sin(u.time.mul(9).add(seed.mul(90))).mul(0.4).add(0.6));
-    const reach = clamp(float(1).sub(dist.div(WAVE_RANGE)).mul(1.9), 0, 1).mul(smoothstep(0.15, 0.5, dist));
-    const ripple = WHITE_HOT.mul(front.mul(0.95)).add(GOLD.mul(after.mul(0.6).add(veil).add(glitter.mul(0.9)).add(grid.mul(0.42)))).add(PINK.mul(veil.mul(0.35)));
-    // The portal's light: warm, from the ring's whole width, only to its front.
-    const L = u.from.sub(at).toVar();
-    const d = max(length(L), 0.05);
-    const l = L.div(d);
-    const facing = abs(dot(n, l)).mul(0.8).add(0.2);
-    const ahead = smoothstep(-0.05, 0.3, dot(l.negate(), u.fromNormal));
-    const fall = p.radius.mul(p.radius).mul(p.hole.mul(0.8).add(0.2)).div(d.mul(d).add(0.35));
-    const flick = sin(u.time.mul(11.3).add(at.x.mul(2))).mul(sin(u.time.mul(7.1).add(at.z.mul(3)))).mul(0.09).add(0.95);
-    const lit = clamp(fall.mul(facing).mul(ahead).mul(flick).mul(u.light).mul(0.34), 0, 0.5);
-    material.colorNode = glowOut(ripple.mul(reach).mul(u.waveLevel).add(vec3(1.0, 0.52, 0.17).mul(lit)), 0.35);
+    material.colorNode = Fn(() => {
+      const n = normalize(cross(dFdx(at), dFdy(at))).toVar();
+      const cells = at.div(0.2).toVar(), wide = max(fwidth(cells), 0.0001).toVar();
+      const color = vec3(0).toVar();
+      // This covers most of the picture, so each part is worked out only while
+      // there is something of it: first the ripple, then the portal's light.
+      If(u.waveLevel.greaterThan(0), () => {
+        // The ripple: a thin bright front with finer ones after it, and glitter.
+        const dist = length(at.sub(u.origin));
+        const x = u.wave.sub(dist);
+        const passed = smoothstep(-0.004, 0.004, x);
+        const front = exp(x.mul(x).mul(-1 / (0.021 * 0.021))).add(exp(abs(x).div(-0.075)).mul(0.22));
+        const after = pow(cos(x.mul(Math.PI * 2 / 0.13)).mul(0.5).add(0.5), 26).mul(exp(x.div(-0.22))).mul(passed);
+        const veil = exp(x.div(-0.3)).mul(passed).mul(0.09);
+        // Measuring lines behind it, 20 cm apart: they show the shape of things.
+        const off = abs(fract(cells.sub(0.5)).sub(0.5));
+        const line = smoothstep(wide.mul(1.5).add(0.006), wide.mul(0.3).add(0.004), off)
+          .mul(smoothstep(0.9, 0.6, abs(n))).mul(min(vec3(1), float(0.06).div(wide)));
+        const grid = max(line.x, max(line.y, line.z)).mul(exp(x.div(-0.62))).mul(passed);
+        const cell = at.div(0.042);
+        const id = floor(cell).toVar();
+        const seed = hash(id.x.add(id.y.mul(157)).add(id.z.mul(113)).add(40000));
+        const bead = smoothstep(0.30, 0.12, length(fract(cell).sub(0.5)));
+        const glitter = bead.mul(step(0.86, seed)).mul(exp(x.div(-0.55))).mul(passed).mul(sin(u.time.mul(9).add(seed.mul(90))).mul(0.4).add(0.6));
+        const reach = clamp(float(1).sub(dist.div(WAVE_RANGE)).mul(1.9), 0, 1).mul(smoothstep(0.15, 0.5, dist));
+        const ripple = WHITE_HOT.mul(front.mul(0.95)).add(GOLD.mul(after.mul(0.6).add(veil).add(glitter.mul(0.9)).add(grid.mul(0.42)))).add(PINK.mul(veil.mul(0.35)));
+        color.addAssign(ripple.mul(reach).mul(u.waveLevel));
+      });
+      If(u.light.greaterThan(0), () => {
+        // The portal's light: warm, from the ring's whole width, only to its front.
+        const L = u.from.sub(at).toVar();
+        const d = max(length(L), 0.05);
+        const l = L.div(d);
+        const facing = abs(dot(n, l)).mul(0.8).add(0.2);
+        const ahead = smoothstep(-0.05, 0.3, dot(l.negate(), u.fromNormal));
+        const fall = p.radius.mul(p.radius).mul(p.hole.mul(0.8).add(0.2)).div(d.mul(d).add(0.35));
+        const flick = sin(u.time.mul(11.3).add(at.x.mul(2))).mul(sin(u.time.mul(7.1).add(at.z.mul(3)))).mul(0.09).add(0.95);
+        const lit = clamp(fall.mul(facing).mul(ahead).mul(flick).mul(u.light).mul(0.34), 0, 0.5);
+        color.addAssign(vec3(1.0, 0.52, 0.17).mul(lit));
+      });
+      return glowOut(color, 0.35);
+    })();
   }
 
   // Places only, like the headset's own surfaces below: with normals it would
@@ -87,11 +99,14 @@ export function createSurfaces({ parent, portal }) {
   let covers = [];
   let version = -1;
 
-  const v = new THREE.Vector3();
+  let ownFloor = true; // the headset's mesh has no floor
+
+  const v = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  // Draws `positions` too, each triangle from the side it is wound for.
   function addMesh(positions, index) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    g.setIndex(index);
+    g.setIndex(new THREE.BufferAttribute(positions.length / 3 > 65535 ? new Uint32Array(index) : new Uint16Array(index), 1));
     const mesh = new THREE.Mesh(g, material);
     mesh.renderOrder = 6;
     const cover = new THREE.Mesh(g, coverMaterial);
@@ -100,21 +115,59 @@ export function createSurfaces({ parent, portal }) {
     built.push(mesh);
     covers.push(cover);
   }
+  // The same triangles wound the other way round.
+  function turned(index) {
+    const out = Array.from(index);
+    for (let i = 0; i < out.length; i += 3) { const k = out[i + 1]; out[i + 1] = out[i + 2]; out[i + 2] = k; }
+    return out;
+  }
+  // A mesh's corners in the opening's space.
+  function placed({ vertices, matrix: { elements: e } }) {
+    const out = new Float32Array(vertices.length);
+    for (let i = 0; i < out.length; i += 3) {
+      const x = vertices[i], y = vertices[i + 1], z = vertices[i + 2];
+      out[i] = e[0] * x + e[4] * y + e[8] * z + e[12];
+      out[i + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
+      out[i + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+    }
+    return out;
+  }
+  // The floor in a mesh of the whole room: about how large it is, and how much
+  // of it is wound to be seen from above. Some 4000 triangles tell enough: a
+  // room can have 90,000.
+  function floorIn(positions, index) {
+    const every = Math.ceil(index.length / 3 / 4000);
+    let area = 0, up = 0;
+    for (let i = 0; i < index.length; i += 3 * every) {
+      const p0 = index[i] * 3, p1 = index[i + 1] * 3, p2 = index[i + 2] * 3;
+      if (Math.max(positions[p0 + 1], positions[p1 + 1], positions[p2 + 1]) > 0.15) continue;
+      a.fromArray(positions, p0);
+      c.crossVectors(b.fromArray(positions, p1).sub(a), v.fromArray(positions, p2).sub(a));
+      const size = c.length() / 2;
+      if (Math.abs(c.y) < size * 1.8) continue;
+      area += size;
+      if (c.y > 0) up += size;
+    }
+    return { area: area * every, up: area ? up / area : 0.5 };
+  }
   // Takes over what the scan knows, when that has changed.
-  function sync(scan, floorY = 0) {
+  function sync(scan) {
     floorMesh.position.y = 0.004; // just over the quiet room's own floor, or the two fight
     if (scan.version === version) return;
     version = scan.version;
     for (const m of built) { group.remove(m); m.geometry.dispose(); }
     for (const m of covers) group.remove(m);
-    built = []; covers = [];
+    built = []; covers = []; ownFloor = true;
     // The headset's mesh of the whole room if there is one, else its planes.
     const whole = [...scan.meshes.values()].filter((m) => /global/i.test(m.label));
     const meshes = whole.length ? whole : [...scan.meshes.values()];
     for (const m of meshes.slice(0, 24)) {
-      const out = new Float32Array(m.vertices.length);
-      for (let i = 0; i < out.length; i += 3) v.fromArray(m.vertices, i).applyMatrix4(m.matrix).toArray(out, i);
-      addMesh(out, new THREE.BufferAttribute(m.vertices.length / 3 > 65535 ? Uint32Array.from(m.indices) : Uint16Array.from(m.indices), 1));
+      const out = placed(m);
+      // Which way round the triangles go, the floor tells: it is only ever
+      // seen from above. Where that isn't clear, both sides are drawn.
+      const ground = whole.length ? floorIn(out, m.indices) : { area: 0, up: 0.5 };
+      if (ground.area > 4) ownFloor = false; // two floors would be lit twice
+      addMesh(out, ground.up > 0.9 ? m.indices : ground.up < 0.1 ? turned(m.indices) : [...m.indices, ...turned(m.indices)]);
     }
     if (whole.length) return;
     for (const s of scan.surfaces.values()) {
@@ -122,10 +175,10 @@ export function createSurfaces({ parent, portal }) {
       if (s.kind === 'gap' || (s.kind === 'thing' && Math.abs(s.normal.y) < 0.5)) continue; // lies on a wall, which is drawn
       const outline = [];
       for (let i = 0; i < s.polygon.length; i += 2) outline.push(new THREE.Vector2(s.polygon[i], s.polygon[i + 1]));
-      const faces = THREE.ShapeUtils.triangulateShape(outline, []);
+      const faces = THREE.ShapeUtils.triangulateShape(outline, []).flat();
       const out = new Float32Array(outline.length * 3);
       outline.forEach((q, i) => v.set(q.x, 0, q.y).applyMatrix4(s.matrix).addScaledVector(s.normal, 0.003).toArray(out, i * 3));
-      addMesh(out, faces.flat());
+      addMesh(out, [...faces, ...turned(faces)]);
     }
   }
 
@@ -241,12 +294,13 @@ export function createSurfaces({ parent, portal }) {
     // Nothing to draw: leaves the whole group out.
     rest() {
       const on = u.light.value > 0.003 || u.waveLevel.value > 0.003;
-      floorMesh.visible = on;
+      floorMesh.visible = on && ownFloor;
       for (const m of built) m.visible = on;
       for (const m of covers) m.visible = u.waveLevel.value > 0.003;
       markMesh.visible = marks > 0 && u.gather.value < 1 && u.marks.value > 0;
     },
     clear() {
+      version = -1; // the next scan may have its floor and its middle elsewhere
       marks = 0; markMesh.count = 0; u.gather.value = 0; u.marks.value = 1; u.wave.value = -1; u.waveLevel.value = 0; u.light.value = 0;
     },
     dispose() {
