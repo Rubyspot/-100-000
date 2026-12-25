@@ -604,10 +604,13 @@ export function createSurf(ctx) {
   const ready = (async () => {
     // The HUD and the fade go on the shared camera only while surf runs (start/stop).
     hud = createHud(camera);
-    camera.remove(hud.root);
     scene.add(menu.group, menuBtn.group);
     menuBtn.group.visible = false;
+    // The HUD and the fade are compiled with the scene, then wait off it until start() puts them on the camera.
+    camera.remove(hud.root);
+    scene.add(hud.root, fade);
     await renderer.compileAsync(scene, camera).catch((e) => console.warn('[surf] compile', e));
+    scene.remove(hud.root, fade);
   })();
 
   return {
