@@ -178,12 +178,15 @@ export function createRoom(ctx) {
   // room alone, Jane forming, one pose turning into the next), for the
   // headset's two eyes where there is one. Not while the room is on show, nor
   // once Jane is in use (she may only be out of sight, behind a game).
+  // Each state is taken at the end where her first pose is whole and nothing
+  // of the next shows: on WebGL2 the last order found is drawn until the next
+  // is in, and by then the portal may be open.
   async function warmSorting() {
     if (!world?.splats.prepare || world.jane.mode !== 'hidden') return;
     const { splats, jane } = world, cam = forSession(renderer, ctx.camera);
-    for (const state of ['room', 'form', 'morph']) {
+    for (const [state, at] of [['room'], ['form', 1], ['morph', 0]]) {
       if (root.visible) return;
-      if (state !== 'room') jane.freeze(state, 0.5, 0);
+      if (state !== 'room') jane.freeze(state, at, 0);
       splats.prepare(cam);
       // WebGL2: a worker finds the order first; only then do the rest run.
       for (let i = 0; !ctx.isWebGPU && i < 60 && splats.viewFor(cam).order?.collection !== splats.collection; i++) {
