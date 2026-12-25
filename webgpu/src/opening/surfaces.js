@@ -68,13 +68,21 @@ export function createSurfaces({ parent, portal }) {
     material.colorNode = glowOut(ripple.mul(reach).mul(u.waveLevel).add(vec3(1.0, 0.52, 0.17).mul(lit)), 0.35);
   }
 
-  const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(9, 9, 1, 1).rotateX(-Math.PI / 2), material);
+  // Places only, like the headset's own surfaces below: with normals it would
+  // be another shader.
+  const plain = (g) => { g.deleteAttribute('normal'); g.deleteAttribute('uv'); return g; };
+  const floorMesh = new THREE.Mesh(plain(new THREE.PlaneGeometry(9, 9, 1, 1).rotateX(-Math.PI / 2)), material);
   floorMesh.renderOrder = 6;
   floorMesh.frustumCulled = false;
   group.add(floorMesh);
   // Drawn before the ripple, unseen: what stands in front hides the ripple on
   // what is behind it. Only while there is a ripple.
   const coverMaterial = new THREE.MeshBasicNodeMaterial({ colorWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 4 });
+  // Nothing has this material until the headset knows its surfaces; this one,
+  // never drawn, is there so that the shader is made with the others.
+  const spare = new THREE.Mesh(floorMesh.geometry, coverMaterial);
+  spare.visible = false;
+  group.add(spare);
   let built = [];      // the meshes of the headset's surfaces
   let covers = [];
   let version = -1;

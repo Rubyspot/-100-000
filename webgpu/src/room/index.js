@@ -23,6 +23,7 @@
 import * as THREE from 'three/webgpu';
 import { createSplatWorld, JANE_FIT } from '../splat-world.js';
 import { readOptions } from '../options.js';
+import { forSession } from '../core/renderer.js';
 
 // The scan's landmarks, as (x, z) in its own frame (y down, floor y = 0).
 const ENTRANCE = new THREE.Vector2(2.25, 0.2); // the doorway in the long wall
@@ -173,16 +174,25 @@ export function createRoom(ctx) {
   });
 
   const _v = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
-  function warmSorting() {
-    // WebGPU only: the WebGL2 backend has no compute pipelines to make.
-    if (!ctx.isWebGPU || !world?.splats.prepare) return;
-    const cam = ctx.camera;
-    world.splats.prepare(cam);
-    world.jane.freeze('form', 0.5, 0);
-    world.splats.prepare(cam);
-    world.jane.freeze('morph', 0.5, 0);
-    world.splats.prepare(cam);
-    world.jane.hide();
+  // Runs the splats' sorting and projecting once for each thing they read (the
+  // room alone, Jane forming, one pose turning into the next), for the
+  // headset's two eyes where there is one. Not while the room is on show, nor
+  // once Jane is in use (she may only be out of sight, behind a game).
+  async function warmSorting() {
+    if (!world?.splats.prepare || world.jane.mode !== 'hidden') return;
+    const { splats, jane } = world, cam = forSession(renderer, ctx.camera);
+    for (const state of ['room', 'form', 'morph']) {
+      if (root.visible) return;
+      if (state !== 'room') jane.freeze(state, 0.5, 0);
+      splats.prepare(cam);
+      // WebGL2: a worker finds the order first; only then do the rest run.
+      for (let i = 0; !ctx.isWebGPU && i < 60 && splats.viewFor(cam).order?.collection !== splats.collection; i++) {
+        await new Promise((r) => setTimeout(r, 50));
+        if (root.visible) return;
+        splats.prepare(cam);
+      }
+    }
+    jane.hide();
   }
   function setShown(on) {
     root.visible = on;
@@ -197,21 +207,18 @@ export function createRoom(ctx) {
     get progress() { return progress; }, // 0..1, loading the splats
     // The room and Jane's first pose in, the outside picture, shaders made.
     // Every GPU pipeline is made here, not when the portal opens: the
-    // splats' sorting passes by running them once for each thing they read
-    // (the room alone, Jane forming, one pose turning into the next), then
-    // the drawing ones (the splats are in the shell's scene, not under root).
+    // splats' sorting passes by running them, then the drawing ones (the
+    // splats are in the shell's scene, not under root). None of it is on show
+    // meanwhile: a frame drawn on the page would make it all again for that.
     ready: Promise.all([worldReady, outsideReady]).then(async () => {
-      const was = root.visible, cam = ctx.camera;
-      setShown(true);
       try {
-        warmSorting();
-        await renderer.compileAsync(root, cam, scene);
-        if (world) await renderer.compileAsync(world.splats, cam, scene);
+        await warmSorting();
+        await renderer.compileAsync(root, ctx.camera, scene);
+        if (world) await renderer.compileAsync(world.splats, ctx.camera, scene);
       } catch (err) { console.warn('room: shaders will be made as they are drawn:', err.message || err); }
-      setShown(was);
       // Jane's later poses make the sorting passes bigger: again once they
       // are all in, if the room isn't on show yet.
-      world?.jane.ready?.then(() => { if (!root.visible) warmSorting(); }).catch(() => {});
+      world?.jane.ready?.then(warmSorting).catch(() => {});
     }),
     get world() { return world; },
     get jane() { return world?.jane ?? null; },

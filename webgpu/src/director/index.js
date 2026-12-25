@@ -267,6 +267,10 @@ try {
 }
 host = createHost({ ctx: shell.ctx, room, onChoose: choose, onQuit: () => renderer.xr.getSession()?.end().catch(() => {}) });
 room.onLastPose = () => host.offerVideo();
+// The rest of the scene, before the session: Jane's caption, the buttons, the
+// drawn hands. What the parts have made already is found again at once.
+await hands.ready;
+await renderer.compileAsync(scene, camera).catch((err) => console.warn('[director] shaders will be made as they are drawn:', err));
 // The video loads behind the start card.
 shell.load('video').then((v) => v.preload()).catch((err) => console.warn('[director] video:', err));
 window.__director = { shell, flow, get opening() { return opening; }, get room() { return room; }, get host() { return host; }, get gamesReady() { return gamesReady; }, choose, begin };

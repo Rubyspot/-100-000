@@ -582,13 +582,20 @@ export function createOpening(ctx) {
     // Where no session can show the real room, the quiet one is loaded now;
     // else only if a session turns out to be without it.
     Promise.resolve(navigator.xr?.isSessionSupported?.('immersive-ar')).catch(() => false).then((ar) => (ar ? null : quiet.load())),
-  ]).then(async () => {
-    // Shaders, for the renderer as it is now.
-    const shown = [root, portal.group, portal.dimMesh, quiet.group, bill.root, gull?.object, surfaces.group].filter(Boolean).map((o) => [o, o.visible]);
-    for (const [o] of shown) o.visible = true;
-    try { await renderer.compileAsync(root, camera, scene); } catch (err) { console.warn('Shaders will be made as they are drawn:', err.message || err); }
-    for (const [o, on] of shown) o.visible = on;
-  });
+  ]).then(compile);
+
+  // Every shader of the opening, made before it starts: a headset stands still
+  // for a moment for each one it has to make while it plays. What is hidden or
+  // out of view would be left out, so for this all of it counts as seen. That
+  // is put back before the next frame: drawn on the page now, all of it would
+  // be made once more, for the page's one eye.
+  async function compile() {
+    const was = [];
+    root.traverse((o) => { was.push([o, o.visible, o.frustumCulled]); o.visible = true; o.frustumCulled = false; });
+    const made = renderer.compileAsync(root, camera, scene);
+    for (const [o, visible, culled] of was) { o.visible = visible; o.frustumCulled = culled; }
+    try { await made; } catch (err) { console.warn('Shaders will be made as they are drawn:', err.message || err); }
+  }
 
   return {
     ready,

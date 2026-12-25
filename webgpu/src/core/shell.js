@@ -251,6 +251,10 @@ export async function createShell({ params = new URLSearchParams(location.search
   const STEP = +(params.get('step') || 0); // fixed clock for headless tests
 
   function loop(t, frame) {
+    // As a session ends three calls this once itself, without a time, before
+    // anyone has heard of the end. That frame would put NaN into every clock
+    // and draw the headset's scene on the page.
+    if (t === undefined) return;
     const a = performance.now();
     const time = STEP ? f.time + STEP : t / 1000;
     f.dt = last === null ? 1 / 72 : Math.min(0.1, Math.max(0, time - last));

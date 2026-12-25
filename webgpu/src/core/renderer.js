@@ -6,16 +6,20 @@
 // What is set up here for every module:
 // - a stencil buffer on both backends (the portal is a stencil mask): the
 //   WebGL2 canvas gets its context first, with stencil; on WebGPU the XR
-//   layer's depth target is patched to have one;
+//   layer's depth target is patched to have one, and three's drawing for two
+//   eyes to use it (xr-webgpu.js, with what else sessions need there);
 // - the XR projection layer's resolution (three r187 leaves out scaleFactor
 //   on WebGPU) and foveation, from the test options;
 // - TSL versions of the old modules' few GLSL shaders (src/glsl-ports.js),
 //   while the stand-in still uses them;
+// - compileAsync makes everything the session will need: for the headset's
+//   two eyes, and also what is hidden or out of view (prepareAhead below);
 // - shims for depth sensing, which three r187's WebGPU XR doesn't have.
 import * as THREE from 'three/webgpu';
 import { createRenderer } from '@sparkjsdev/radix';
 import { pickBackend } from '../backend.js';
 import { installGlslPorts } from '../glsl-ports.js';
+import { completeWebGPUSessions } from './xr-webgpu.js';
 
 const xrScale = { value: 0.8 };
 
@@ -51,13 +55,91 @@ export async function createShellRenderer({ params, fb = 0.8, ffr = 1, antialias
     const init = renderer.xr._initWebGPUSession.bind(renderer.xr);
     renderer.xr._initWebGPUSession = async (session) => {
       await init(session);
-      if (renderer.xr._xrRenderTarget) renderer.xr._xrRenderTarget.stencilBuffer = true;
+      // The layer has a stencil where three gives it depth: not while the
+      // picture is made in the renderer's own buffer and only copied there.
+      const layer = renderer.xr._xrRenderTarget;
+      if (layer) Object.defineProperty(layer, 'stencilBuffer', { get: () => layer.depthBuffer, set() {} });
     };
     renderer.xr.crispyStencil = true;
   }
+  completeWebGPUSessions(renderer);
+  if (pick.xrModes.length) withHeadset.add(renderer);
+  prepareAhead(renderer);
   renderer.xr.getDepthSensingMesh ??= () => null;
   renderer.xr.hasDepthSensing ??= () => false;
   return { renderer, pick, isWebGPU };
+}
+
+// Makes renderer.compileAsync(object, camera, scene) prepare all that the
+// session will draw of `object`, so that nothing has to be made in the middle
+// of the play, where each new shader stops the headset for a moment:
+// - before a session, for the headset's two eyes (forSession);
+// - all of it, also what is hidden or out of the camera's view, which three
+//   leaves out. That is put back before the next frame;
+// - one call after the other: two at a time get in each other's way in r187;
+// - during a session (the games load while the player is with Jane), for the
+//   buffer three draws in and not for the headset's layer, which it leaves
+//   set between two frames.
+function prepareAhead(renderer) {
+  const compile = renderer.compileAsync.bind(renderer), begin = renderer._beginPreCompile;
+  // It works in slices between the frames and puts back the target it found at
+  // first. In a session that was the headset's layer: if the session ends
+  // meanwhile, the page and the next session would be drawn into the old
+  // layer, so nowhere. null is the output, whichever it is by then.
+  renderer._beginPreCompile = function (state) {
+    if (state.useFrameBufferTarget) state.outputRenderTarget = null;
+    begin.call(this, state);
+  };
+  let last = Promise.resolve();
+  renderer.compileAsync = (object, camera, ...more) => {
+    const run = () => {
+      const was = [];
+      const see = (o, shown) => {
+        const on = shown && o.visible;
+        was.push([o, o.visible, o.frustumCulled]);
+        o.visible = o.isLight ? on : true; // which lights are on is part of a shader
+        o.frustumCulled = false;
+        for (const child of o.children) see(child, on);
+      };
+      see(object, true);
+      if (renderer.getRenderTarget() === renderer.getOutputRenderTarget()) renderer.setRenderTarget(null);
+      const made = compile(object, forSession(renderer, camera), ...more);
+      for (const [o, visible, culled] of was) { o.visible = visible; o.frustumCulled = culled; }
+      return made;
+    };
+    const done = last.then(run);
+    last = done.catch(() => {});
+    return done;
+  };
+}
+
+// The camera to prepare for: where there is a headset, one with two eyes. In a
+// session every shader takes its matrices from a list with one entry for each
+// eye, so it isn't the shader of a flat page, and what was made for an ordinary
+// camera would all be made again. (During a session three takes its own.)
+const withHeadset = new WeakSet(); // renderers
+const twoEyed = new WeakMap();     // one for each camera: the splats keep an order for every camera they see
+export function forSession(renderer, camera) {
+  if (!withHeadset.has(renderer) || renderer.xr.isPresenting || camera.isArrayCamera || !camera.isPerspectiveCamera) return camera;
+  let both = twoEyed.get(camera);
+  if (!both) {
+    both = new THREE.ArrayCamera([0, 1].map(() => { const eye = new THREE.PerspectiveCamera(); eye.viewport = new THREE.Vector4(); return eye; }));
+    both.add(...both.cameras);
+    twoEyed.set(camera, both);
+  }
+  const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+  both.cameras.forEach((eye, i) => {
+    eye.copy(camera, false);
+    eye.position.set(i ? 0.032 : -0.032, 0, 0);
+    eye.quaternion.identity();
+    eye.scale.setScalar(1);
+    eye.viewport.set((i * size.x) / 2, 0, size.x / 2, size.y);
+  });
+  both.copy(camera, false);
+  camera.updateWorldMatrix(true, false);
+  camera.matrixWorld.decompose(both.position, both.quaternion, both.scale);
+  both.updateMatrixWorld(true);
+  return both;
 }
 
 // Resolution of the headset's picture, as a share of its native size. Takes
