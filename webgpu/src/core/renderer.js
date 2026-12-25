@@ -85,24 +85,32 @@ export async function createShellRenderer({ params, fb = 0.8, ffr = 1, antialias
 // - during a session (the games load while the player is with Jane), for the
 //   buffer three draws in and not for the headset's layer, which it leaves
 //   set between two frames;
-// - with ?direct=1, the way direct.js draws.
+// - with ?direct=1, the way direct.js draws;
+// - what is drawn into a texture (a bake), for that texture and its camera:
+//   set the render target, call compileAsync, set the target back, then await.
 function prepareAhead(renderer, direct) {
   const compile = renderer.compileAsync.bind(renderer), { _beginPreCompile: begin, _finishPreCompile: finish } = renderer;
+  const bakes = new WeakSet(); // render targets of bakes
+  const isBake = (state) => bakes.has(state?.renderTarget);
   // It works in slices between the frames and puts back the target it found at
   // first. In a session that was the headset's layer: if the session ends
   // meanwhile, the page and the next session would be drawn into the old
   // layer, so nowhere. null is the output, whichever it is by then.
   renderer._beginPreCompile = function (state) {
     if (state.useFrameBufferTarget) state.outputRenderTarget = null;
-    direct?.enter();
+    if (!isBake(state)) direct?.enter();
     begin.call(this, state);
   };
   renderer._finishPreCompile = function () {
+    const state = this._precompilationState;
     finish.call(this);
-    direct?.leave();
+    if (!isBake(state)) direct?.leave();
   };
   let last = Promise.resolve();
   renderer.compileAsync = (object, camera, ...more) => {
+    const target = renderer.getRenderTarget();
+    const bake = target !== null && target !== renderer.getOutputRenderTarget();
+    if (bake) bakes.add(target);
     const run = () => {
       const was = [];
       const see = (o, shown) => {
@@ -113,10 +121,24 @@ function prepareAhead(renderer, direct) {
         for (const child of o.children) see(child, on);
       };
       see(object, true);
-      if (renderer.getRenderTarget() === renderer.getOutputRenderTarget()) renderer.setRenderTarget(null);
-      direct?.enter(more[0] ?? object);
-      const made = compile(object, forSession(renderer, camera), ...more);
-      direct?.leave();
+      const before = renderer.getRenderTarget(), { depth, stencil } = renderer;
+      if (bake) {
+        renderer.setRenderTarget(target);
+        // three r187's compileAsync takes depth and stencil from the renderer,
+        // where render() takes them from the target: a bake without them
+        // (most) would be prepared with them and made again at its draw.
+        renderer.depth = target.depthBuffer;
+        renderer.stencil = target.stencilBuffer;
+      } else {
+        if (before === renderer.getOutputRenderTarget()) renderer.setRenderTarget(null);
+        direct?.enter(more[0] ?? object);
+      }
+      const made = compile(object, bake ? camera : forSession(renderer, camera), ...more);
+      if (bake) {
+        renderer.setRenderTarget(before);
+        renderer.depth = depth;
+        renderer.stencil = stencil;
+      } else direct?.leave();
       for (const [o, visible, culled] of was) { o.visible = visible; o.frustumCulled = culled; }
       return made;
     };
