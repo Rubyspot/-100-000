@@ -67,7 +67,13 @@ export function createVideo(ctx) {
   };
 
   return {
-    ready: video.ready.catch((err) => { console.warn('[video] not available:', err.message || err); }),
+    // The picture's and the controls' shaders are made here, not as the video
+    // starts (the shell's compileAsync includes hidden parts).
+    ready: video.ready.then(async () => {
+      for (const o of [video.root, controls.root]) {
+        if (o) await renderer.compileAsync(o, ctx.camera, scene).catch((err) => console.warn('[video] shaders will be made as they are drawn:', err.message || err));
+      }
+    }).catch((err) => { console.warn('[video] not available:', err.message || err); }),
     video,
     controls,
     get playing() { return playing; },
