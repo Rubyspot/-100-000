@@ -27,6 +27,7 @@ const TUG_SEC = 0.62;
 const LUNGE_SEC = 0.28;
 const FLARE_SEC = 0.7;     // before it lands it brakes with its wings
 const FOLD_SEC = 0.22;     // before the wall it folds them
+const CRUISE = 2.95;       // m/s on average, through the world behind the portal
 
 const clamp = THREE.MathUtils.clamp;
 const smooth = (x) => { const k = clamp(x, 0, 1); return k * k * (3 - 2 * k); };
@@ -35,7 +36,9 @@ const damp = (a, b, rate, dt) => a + (b - a) * (1 - Math.exp(-rate * dt));
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _q = new THREE.Quaternion();
 
 // events: onDrop, onSnap(fromHand), onTaken(fromHand), onGone, onClick, onLand
-export function createBird({ gull, bill, portal, events }) {
+// gate(out): the place (in the scene) of a window or a door in the world
+// behind the portal, by which the gull comes in and leaves; null: an open world.
+export function createBird({ gull, bill, portal, events, gate = null }) {
   const pos = new THREE.Vector3(), vel = new THREE.Vector3(); // its body's middle
   const eye = new THREE.Vector3(0, 1.6, 0), forward = new THREE.Vector3(0, 0, -1); // the player's, and the way into the world
   const face = new THREE.Vector3(0, 0, 1);      // where it looks along when it is slow
@@ -81,6 +84,17 @@ export function createBird({ gull, bill, portal, events }) {
     pos.x = eye.x + _a.x * KEEP_OFF; pos.z = eye.z + _a.z * KEEP_OFF;
     const into = vel.dot(_a);
     if (into < 0) vel.addScaledVector(_a, -into);
+  }
+
+  // The way from the portal to the gate, level: fills `outward` and returns
+  // how far it is.
+  const gateAt = new THREE.Vector3(), outward = new THREE.Vector3();
+  function toGate() {
+    gate(gateAt);
+    outward.subVectors(gateAt, portal.place.center).setY(0);
+    const d = outward.length();
+    outward.divideScalar(Math.max(d, 1e-3));
+    return d;
   }
 
   // The bottom of the open portal's rim, on the cut edge of the wall.
@@ -244,7 +258,18 @@ export function createBird({ gull, bill, portal, events }) {
       face.copy(forward);
       gull.steer(pos, vel, dt, { face });
       if (left < FOLD_SEC && !folded) { folded = true; gull.play('tuck', { fade: 0.12, auto: true }); }
-      if (left <= 0) { go('off', 1.55); events.onThrough?.(); }
+      if (left <= 0) leave();
+    } else if (mode === 'off' && gate) {
+      // Level to the window and out by it, then up and away.
+      goal.copy(gateAt); goalV.copy(outward).multiplyScalar(3.2);
+      if (outside) { goal.addScaledVector(outward, 6.4).addScaledVector(UP, 1.7); goalV.addScaledVector(UP, 1.3); } else goalV.y = 0.25;
+      step(goal, goalV, left, dt);
+      face.copy(vel).setY(0).normalize();
+      gull.steer(pos, vel, dt, { face });
+      if (left <= 0) {
+        if (outside) { hide(); events.onGone?.(); return; }
+        outside = true; left = 2.0;
+      }
     } else if (mode === 'off') {
       // Away into the world, a little to the left and up.
       const { center } = portal.place;
@@ -281,7 +306,7 @@ export function createBird({ gull, bill, portal, events }) {
     }
     if (mode !== 'perch') offset.lerp(_b.subVectors(_a, gull.object.position), 1 - Math.exp(-14 * dt));
   }
-  let tugged = false, snapped = false, folded = false, flared = false, tucked = false, opened = false, jerk = 0;
+  let tugged = false, snapped = false, folded = false, flared = false, tucked = false, opened = false, outside = false, jerk = 0;
 
   function snap(fromHand) {
     events.onSnap?.(fromHand);
@@ -328,8 +353,15 @@ export function createBird({ gull, bill, portal, events }) {
     gull.auto = true; folded = false;
     const { center } = portal.place;
     const room = _a.subVectors(center, pos).dot(forward);
-    if (room < 0.12) { go('off', 1.6); events.onThrough?.(); return; }
+    if (room < 0.12) return leave();
     go('home', clamp((2 * _a.length()) / (vel.length() + 2.3), 0.3, 2.4));
+  }
+  // Through the portal: off into its own world.
+  function leave() {
+    outside = false;
+    if (gate) toGate();
+    go('off', gate ? gateAt.distanceTo(pos) / CRUISE : 1.55);
+    events.onThrough?.();
   }
 
   function hide() {
@@ -342,14 +374,23 @@ export function createBird({ gull, bill, portal, events }) {
   }
 
   return {
+    // How long it needs to come in.
+    get needs() { return gate ? clamp((toGate() + 1.7) / CRUISE, 1.2, 2.6) : 1.6; },
     // In from the far side with the bill, onto the rim, in `seconds`.
-    arrive(player, seconds = 1.55) {
+    arrive(player, seconds = 1.6) {
       eye.copy(player.eye); forward.copy(player.forward);
       const { center } = portal.place;
       side.crossVectors(forward, UP); // to the right, looking in
       pos.copy(center).addScaledVector(forward, 3.1).addScaledVector(UP, 0.62).addScaledVector(side, -0.75);
       vel.copy(forward).multiplyScalar(-2.9).addScaledVector(UP, -0.35).addScaledVector(side, 0.55);
       face.copy(forward).negate();
+      if (gate) {
+        // By the window, from a little way outside it.
+        toGate();
+        pos.copy(gateAt).addScaledVector(outward, 1.7).addScaledVector(UP, 0.3);
+        vel.copy(outward).multiplyScalar(-3.3).addScaledVector(UP, -0.25);
+        face.copy(outward).negate();
+      }
       gull.reset();
       gull.object.visible = true;
       gull.carrying = true;

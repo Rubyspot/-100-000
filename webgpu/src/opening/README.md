@@ -9,7 +9,7 @@ renderer backend (three's WebGPU and WebGL2 both work).
 | 0 | **Scan.** A golden ripple with measuring lines runs over the real floor, walls and furniture; small rings mark what the rays touch. |
 | 1.5 to 3.1 | The place for the portal is settled: a free wall, or 70 cm in front of the eyes where there is none. The rings run together there. |
 | +0.4 | **Portal.** A spark, a spiral of sparks, and the hole opens behind it (1.5 s). |
-| +1.05 | The gull flies in from the far side with a $100 bill and lands on the rim. |
+| +2.65 | The gull has flown in from the far side with a $100 bill and lands on the rim. |
 | +0.55 | "Catch, catch!": a gust carries the bill over to the player. |
 | about 6.5 | **The bill falls**, slowly, 50 cm in front of the face, down to the belly (50 cm below the eyes) or 12 cm above the desk, whichever is higher. |
 | caught +0.6 | The gull flies over, hangs in front of the hand, clicks its beak twice, bites the bill by its nearest edge and tugs it out of the fingers (the paper twists between them). Not caught: it picks the bill out of the air before the lowest point. |
@@ -59,6 +59,9 @@ opening.update({ time, dt, frame, ref, session });   // the contract's f
   everything away, `start()` plays it again, `dispose()` frees it.
 - The gull is lit by the scene's lights. It is `../gull/`; pass
   `makeGull: async (ctx, options) => gull` for another one.
+- `options.gate = [x, y, z]`: a window or a door in the world behind the
+  portal, from `entry` (metres). The gull comes in and leaves by it; without
+  one it comes out of the open and flies off into it.
 - `options.wall === false`: as if there were no wall, for tests.
 - The rig must not be turned at `start()`, and the real floor must be at y = 0
   in the scene. The flight moves the rig; put it back before the next start.

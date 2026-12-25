@@ -43,8 +43,7 @@ const WAVE_SPEED = 3.3;      // m/s, the ripple
 const GATHER_SEC = 0.42;     // the scan's marks run together into the spark
 const AIR_DIST = 0.70;       // m from the eyes to a portal in the air (Ilia: 70 cm)
 const AIR_RADIUS = 0.53;
-const GULL_AFTER = 1.05;     // s after the spark, it comes flying
-const GULL_SEC = 1.6;
+const GULL_LANDS = 2.65;     // s after the spark, the gull is on the rim
 const DROP_AFTER = 0.55;     // s after it lands
 const CATCH_DIST = 0.50;     // m from the eyes to the falling bill (Ilia: around 50 cm)
 const TOP = 0.27;            // m above the eyes, where the bill starts to fall (28 degrees up: in every headset's view)
@@ -496,7 +495,7 @@ export function createOpening(ctx) {
         if (k >= 1) light();
       }
     } else if (s.phase === 'open') {
-      if (since(s.lit) > GULL_AFTER && bird && bird.mode === 'gone') bird.arrive(player, GULL_SEC);
+      if (bird?.mode === 'gone' && since(s.lit) > GULL_LANDS - bird.needs) bird.arrive(player, bird.needs);
       if (bird?.mode === 'perch' && since(s.landed) > 0 && since(s.landed) < DROP_AFTER) bird.watch(player.eye);
       if (s.landed && since(s.landed) > DROP_AFTER) drop();
       if (since(s.lit) > PORTAL_OPEN_SEC + 0.3) s.dimTo = 0.26;
@@ -576,7 +575,8 @@ export function createOpening(ctx) {
       gull = g;
       gull.object.visible = false;
       root.add(gull.object);
-      bird = createBird({ gull, bill, portal, events });
+      const { gate } = ctx.options || {};
+      bird = createBird({ gull, bill, portal, events, gate: gate ? (out) => entry.localToWorld(out.fromArray(gate)) : null });
     }).catch((err) => { console.warn('The opening goes on without its gull:', err); }),
   ]).then(async () => {
     // Shaders, for the renderer as it is now.

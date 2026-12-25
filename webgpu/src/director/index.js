@@ -53,7 +53,9 @@ let opening = null, room = null, host = null;
 shell
   .register('opening', (c) => createOpening({
     ...c,
-    options: { wall: params.get('wall') !== '0' },
+    // gate: the round bamboo window of the room behind the portal, from the
+    // opening's entry (the room's frame here): the gull flies in and out by it.
+    options: { wall: params.get('wall') !== '0', gate: [-1.84, 1.5, -5] },
     onPortal: ({ entry }) => {
       flow.placed = true;
       room.place(entry);

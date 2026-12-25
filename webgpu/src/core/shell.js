@@ -68,6 +68,7 @@ export async function createShell({ params = new URLSearchParams(location.search
     get world() { return world; },
     get session() { return renderer.xr.getSession(); },
     register, load, goTo, run, halt, back, enterXR, setFlatView, frame: null,
+    exit: (id, result) => exitFrom(id, result), // as if module id had called ctx.onExit(result)
     module: (id) => entries.get(id)?.inst ?? null,
   };
   let current = null;           // the module whose world is shown (own scene), or null for the shell's scene
@@ -286,7 +287,7 @@ export async function createShell({ params = new URLSearchParams(location.search
   // shell.step(n, dt) draws n frames dt seconds apart.
   if (params.get('clock') === 'hand') {
     let tHand = 0;
-    shell.step = (n = 1, dt = 1 / 30) => { for (let i = 0; i < n; i++) { tHand += dt; loop(tHand * 1000, null); } };
+    shell.step = (n = 1, dt = 1 / 30) => { for (let i = 0; i < n; i++) { tHand += dt; renderer.info.reset(); loop(tHand * 1000, null); } };
   } else renderer.setAnimationLoop(loop);
   return shell;
 }

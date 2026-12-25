@@ -165,7 +165,8 @@ export function createHost({ ctx, room, onChoose, onQuit }) {
   function show(ids) {
     const { position, forward } = room.arrival;
     const dist = flat() ? 0.8 : 0.62, drop = flat() ? 0.12 : 0.2;
-    const step = THREE.MathUtils.degToRad(ids.length > 2 ? 24 : 15);
+    // 28 cm between their middles: their name plates are 25 cm wide.
+    const step = 2 * Math.asin(0.14 / dist);
     for (const b of Object.values(buttons)) b.b.root.visible = false;
     ids.forEach((id, i) => {
       const b = buttons[id];
