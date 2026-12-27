@@ -1,5 +1,5 @@
-// Palms on the beaches, leaf clumps along the rims
-// and the lanterns in the cave. Leaves are cards from one atlas modelled in
+// The first race's palms and bushes, standing where they stood, with real
+// leaves. Leaves are cards from one atlas modelled in
 // Blender (tools/foliage.py); each plant carries its baked light.
 import {
   Fn, select, attribute, cameraPosition, clamp, cos, cross, dot, float, max, mix, normalize, positionGeometry, positionWorld, pow, sin, smoothstep, texture, uv, varying, vec2, vec3, vec4, length,
@@ -83,7 +83,7 @@ export async function createPlants({ env, course }) {
     const L = env.lit(N, vL.x.mul(0.85).add(0.1), vL.y, float(0));
     const thr = max(dot(N, env.u.lightDir).negate(), 0).mul(0.45).add(pow(max(dot(V.negate(), env.u.sunDir), 0), 4).mul(0.7));
     const col = c.rgb.mul(1.05).mul(L).add(c.rgb.mul(vec3(0.95, 0.9, 0.35)).mul(env.u.sun).mul(vL.y).mul(thr));
-    return vec4(env.finish(col.mul(0.85)), smoothstep(0.0, 0.84, c.a));
+    return vec4(env.finish(col.mul(1.15)), smoothstep(0.0, 0.84, c.a));
   })();
   const wood = new THREE.MeshBasicNodeMaterial({ fog: false });
   wood.positionNode = place();
@@ -96,16 +96,15 @@ export async function createPlants({ env, course }) {
   const add = (geo, mat, min, max) => { const m = new THREE.Mesh(geo, mat); m.matrixAutoUpdate = false; group.add(m); cells.push({ m, min, max, box: geo.boundingBox }); };
   const split = (list, size) => { const by = new Map(); for (const p of list) { const k = Math.floor(p[0] / size) + ',' + Math.floor(p[2] / size); if (!by.has(k)) by.set(k, []); by.get(k).push(p); } return [...by.values()]; };
   // [x, y, z, scale, turn, kind, sky, sun]; the shader wants kind out of the way, so a clump's is negative.
+  const f = new Float32Array(raw), row = (i) => Array.from(f.subarray(i * 8, i * 8 + 8));
+  const palms = Array.from({ length: course.palms }, (_, i) => { const [x, y, z, , dir, hgt, , sun] = row(i); return [x, y, z, hgt / 7.4, -dir, 0, 1, sun]; });
+  const bushes = Array.from({ length: course.leaves }, (_, i) => { const [x, y, z, s, , , sky, sun] = row(course.palms + i); return [x, y - s * 0.1, z, s * 0.85, i * 2.4, i % 3 ? 0 : -1, sky, sun]; });
   const nearP = [0, 1, 2].map((k) => palm(k, true)), farP = palm(1, false);
-  split(course.palms, 110).forEach((cell, c) => { const near = nearP[c % 3]; add(instanced(near.trunk, cell, 10), wood, 0, 90); add(instanced(near.leaves, cell, 10), leaf, 0, 90); add(instanced(farP.leaves, cell, 10), leaf, 90, 900); });
-  const f = new Float32Array(raw), all = [], shape = clump('broad', 7); for (let i = 0; i < course.plants[0] * 8; i += 8) { const p = Array.from(f.subarray(i, i + 8)); p[5] = -p[5]; all.push(p); }
-  for (const cell of split(all, 92)) add(instanced(shape, cell, 3), leaf, 0, 90);
+  split(palms, 110).forEach((cell, c) => { const near = nearP[c % 3]; add(instanced(near.trunk, cell, 10), wood, 0, 90); add(instanced(near.leaves, cell, 10), leaf, 0, 90); add(instanced(farP.leaves, cell, 10), leaf, 90, 900); });
+  // Bushes: seven cards near you, three far away.
+  const near = clump('broad', 7), far = clump('broad', 3);
+  for (const cell of split(bushes, 120)) { add(instanced(near, cell, 5), leaf, 0, 95); add(instanced(far, cell, 5), leaf, 95, 1500); }
 
-  // Lanterns
-  const lamps = new THREE.InstancedMesh(new THREE.SphereGeometry(0.24, 12, 9), null, course.lamps.length), mt = new THREE.MeshBasicNodeMaterial({ fog: false });
-  const lampId = attribute('hue', 'float'); lamps.geometry.setAttribute('hue', new THREE.InstancedBufferAttribute(new Float32Array(course.lamps.map((_, i) => i % 2)), 1));
-  mt.colorNode = Fn(() => { const V = normalize(cameraPosition.sub(positionWorld)), k = max(dot(normalize(varying(attribute('normal', 'vec3'), 'vLampN')), V), 0); return vec4(env.tone(mix(vec3(1.0, 0.50, 0.12), vec3(1.0, 0.16, 0.36), lampId).mul(k.mul(1.5).add(0.5))), 1); })();
-  lamps.material = mt; const m4 = new THREE.Matrix4(); course.lamps.forEach((l, i) => lamps.setMatrixAt(i, m4.makeScale(1, 1.18, 1).setPosition(...l))); lamps.frustumCulled = false; group.add(lamps);
   const p = new THREE.Vector3();
   return { group, leaf, update(eye) { p.copy(eye); for (const c of cells) { const d = c.box.distanceToPoint(p); c.m.visible = d >= c.min && d < c.max; } }, count: cells.length };
 }

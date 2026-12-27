@@ -1,165 +1,126 @@
-// The lagoon's water, in one opaque pass with no copy of the screen.
+// The sea of the first race (jetski/ocean.js) in TSL, with more in it: the
+// same swell, body colours, warm sky in the faces turned away and road of
+// sunlight, plus finer ripples, caustics and sand on the bed, foam that
+// breaks into lace, and the simulated wake (wake.js).
 //
-// - Swell: a sum of Gerstner-like waves that the CPU repeats exactly
-//   (heightAt), calmed by a map in the canyons and near land.
-// - Ripples: a looping film of a real wind-sea spectrum (tools/sea_gen.py),
-//   at two sizes, with the caustics that surface throws.
-// - Below: the view ray is refracted into the seabed map (height and colour),
-//   lit by caustics, and dimmed by the metres of water it crosses, red first.
-// - Above: the sky, or the rock that stands in the way (a baked horizon in
-//   eight directions per texel), a road of sun glitter, lantern light.
-// - Foam: crests, shores, and the wake texture the race draws (wake.js).
-//
-// Same calls as the shared water in the project's notes (heightAt, sample,
-// update), so the two can be swapped.
+// One opaque pass, no copy of the screen. The same sum of waves runs on the
+// CPU (heightAt), so the jetskis float, jump and land on what you see.
 import {
-  Fn, abs, atan, attribute, cameraPosition, clamp, cos, dot, exp, float, floor, fract, length, max, min, mix, mod, normalize, positionWorld, pow, reflect, sin, smoothstep, sqrt, texture, uniform, varying, vec2, vec3, vec4, asin, step, int,
+  Fn, abs, attribute, cameraPosition, clamp, cos, dot, exp, float, length, max, min, mix, normalize, positionWorld, pow, reflect, select, sin, smoothstep, sqrt, texture, uniform, varying, vec2, vec3, vec4,
 } from 'three/tsl';
-import { THREE, gunzip, loadTexture } from './env.js';
+import { THREE } from './env.js';
 
-export const SWELL = [ // toward (deg from +x), wavelength (m), amplitude (m)
-  [25, 62, 0.34], [-12, 37, 0.26], [62, 23, 0.15], [-58, 14.5, 0.085], [112, 9, 0.042], [-145, 5.7, 0.02],
-].map(([deg, L, A]) => { const a = deg * Math.PI / 180, k = 2 * Math.PI / L; return { dx: Math.cos(a), dz: Math.sin(a), k, w: Math.sqrt(9.81 * k), A }; });
+const WAVES = [ // direction (deg), wavelength (m), amplitude (m), steepness
+  [25, 62, 0.50, 0.10], [-12, 37, 0.42, 0.15], [62, 23, 0.20, 0.13], [-58, 14.5, 0.10, 0.12], [112, 9, 0.05, 0.10], [-145, 5.5, 0.026, 0.08], [165, 3.4, 0.013, 0.06],
+].map(([deg, L, A, steep]) => { const a = THREE.MathUtils.degToRad(deg), k = (2 * Math.PI) / L; return { dx: Math.cos(a), dz: Math.sin(a), k, w: Math.sqrt(9.81 * k), A, steep, f0: L * 3.5, f1: L * 7 }; });
+const CALM_MIN = 0.25, CALM_D0 = 2.0, CALM_D1 = 30.0;
+const G0 = -430, GN = 860, REACH = 40, DEPTH = 16;       // the island's map: corner, size, metres per unit
 
-const tex = (data, w, h, format, type, filter = THREE.LinearFilter) => { const t = new THREE.DataTexture(data, w, h, format, type); t.minFilter = t.magFilter = filter; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true; return t; };
+// ripple, foam: tools/water_tex.py; sand: the beach's; map: R metres to the
+// shore, G depth, B sunlight, A how high the land around stands.
+export function createWater({ env, map, ripple, foam, sand, landDist, wake = null }) {
+  const land = new THREE.DataTexture(new Uint8Array(map), 1024, 1024, THREE.RGBAFormat); land.minFilter = land.magFilter = THREE.LinearFilter; land.needsUpdate = true;
+  const u = { eye: uniform(new THREE.Vector3()), center: uniform(new THREE.Vector3()), wakeRect: uniform(new THREE.Vector4(0, 0, 1, 0)), hullA: uniform(new THREE.Vector4(0, 0, 0, 0)), hullB: uniform(new THREE.Vector4(0, 0, 0, 0)) }, time = env.u.time;
+  const landAt = (xz, lod = null) => { const q = xz.sub(G0).div(GN), n = texture(land, q), t = lod === null ? n : n.level(lod), on = min(min(q.x, q.y), min(q.x.oneMinus(), q.y.oneMinus())); return select(on.greaterThan(0), t, vec4(1, 1, 1, 0)); };
+  const wakeUv = (p) => p.sub(u.wakeRect.xy).div(u.wakeRect.z), wakeAt = (p) => { const n = texture(wake.texture, wakeUv(p)); wake.nodes.push(n); return n; };
+  const wakeMask = (p) => { const q = wakeUv(p); return smoothstep(0, 0.06, min(min(q.x, q.y), min(q.x.oneMinus(), q.y.oneMinus()))).mul(u.wakeRect.w); };
 
-export async function createWater({ env, course, wake = null, swell = 1 }) {
-  const [sea, bedRaw, lightRaw, horRaw, bedColor, sandTex] = await Promise.all([gunzip('sea.bin.gz'), gunzip('seabed.bin.gz'), gunzip('waterlight.bin.gz'), gunzip('horizon.bin.gz'), loadTexture('seabed.webp', { repeat: false }), loadTexture('sand.webp')]);
-  const M = course.maps, rect = course.rect, size = [rect[2] - rect[0], rect[3] - rect[1]];
-  const film = new THREE.DataArrayTexture(new Uint8Array(sea), 128, 128, 64);
-  film.wrapS = film.wrapT = THREE.RepeatWrapping; film.minFilter = THREE.LinearMipmapLinearFilter; film.magFilter = THREE.LinearFilter; film.generateMipmaps = true; film.anisotropy = 8; film.needsUpdate = true;
-  const bedT = tex(new Uint16Array(bedRaw), M.seabed[1], M.seabed[0], THREE.RedFormat, THREE.HalfFloatType);
-  const lightT = tex(new Uint8Array(lightRaw), M.waterlight[1], M.waterlight[0], THREE.RGBAFormat, THREE.UnsignedByteType);
-  const hor = new Uint8Array(horRaw), hn = M.horizon[0] * M.horizon[1], hA = new Uint8Array(hn * 4), hB = new Uint8Array(hn * 4);
-  for (let i = 0; i < hn; i++) for (let k = 0; k < 4; k++) { hA[i * 4 + k] = hor[i * 8 + k]; hB[i * 4 + k] = hor[i * 8 + 4 + k]; }
-  const horA = tex(hA, M.horizon[1], M.horizon[0], THREE.RGBAFormat, THREE.UnsignedByteType), horB = tex(hB, M.horizon[1], M.horizon[0], THREE.RGBAFormat, THREE.UnsignedByteType);
-  const u = { swell: uniform(swell), center: uniform(new THREE.Vector3()), wakeRect: uniform(new THREE.Vector4(0, 0, 1, 0)), glow: uniform(0) };
-  const mapUv = (p) => p.sub(vec2(rect[0], rect[1])).div(vec2(size[0], size[1]));
-  const inside = (q) => smoothstep(0, 0.02, min(min(q.x, q.y), min(q.x.oneMinus(), q.y.oneMinus())));
+  const soft = (h) => h.mul(0.9).div(abs(h).mul(1.1).add(1));      // small waves as they are, big ones held down
 
-  // Grid: rings around the eye, finest at the hull, out to the horizon.
-  const R = 116, S = 128, pos = new Float32Array((R * S + 1) * 3), idx = [];
-  for (let r = 0; r < R; r++) { const d = 0.35 * (Math.pow(1.0815, r) - 0.72) + r * 0.045; for (let s = 0; s < S; s++) { const a = (s + (r % 2) * 0.5) / S * Math.PI * 2, o = (r * S + s + 1) * 3; pos[o] = Math.cos(a) * d; pos[o + 2] = Math.sin(a) * d; } }
-  for (let s = 0; s < S; s++) idx.push(0, 1 + (s + 1) % S, 1 + s);
-  for (let r = 0; r < R - 1; r++) for (let s = 0; s < S; s++) { const a = 1 + r * S + s, b = 1 + r * S + (s + 1) % S, c = a + S, d = b + S; if (r % 2) idx.push(a, b, d, a, d, c); else idx.push(a, b, c, b, d, c); }
-  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setIndex(idx);
+  // Rings around the eye, half a metre apart near it, out to the horizon.
+  const radii = [0]; { let r = 0, s = 0.5; while (r < 40) { r += s; radii.push(r); } while (r < 5200) { s *= 1.07; r += s; radii.push(r); } }
+  const S = 144, pos = [0, 0, 0], idx = [], ring = (i, j) => 1 + (i - 1) * S + (j % S);
+  for (let i = 1; i < radii.length; i++) for (let j = 0; j < S; j++) { const a = (j / S) * Math.PI * 2; pos.push(Math.cos(a) * radii[i], 0, Math.sin(a) * radii[i]); }
+  for (let j = 0; j < S; j++) idx.push(0, ring(1, j + 1), ring(1, j)); for (let i = 1; i < radii.length - 1; i++) for (let j = 0; j < S; j++) { const a = ring(i, j), b = ring(i, j + 1), c = ring(i + 1, j), d = ring(i + 1, j + 1); idx.push(a, b, c, b, d, c); }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx);
 
-  const wakeAt = (p) => { const n = texture(wake.texture, p.sub(u.wakeRect.xy).div(u.wakeRect.z)); wake.nodes.push(n); return n; };
-  const wakeMask = (p) => { const q = p.sub(u.wakeRect.xy).div(u.wakeRect.z); return smoothstep(0, 0.06, min(min(q.x, q.y), min(q.x.oneMinus(), q.y.oneMinus()))).mul(u.wakeRect.w); };
-
-  const mat = new THREE.MeshBasicNodeMaterial({ fog: false, side: THREE.FrontSide });
-  const surf = Fn(() => {
-    const p = attribute('position', 'vec3').add(u.center), q = mapUv(p.xz);
-    const calm = mix(float(1), texture(lightT, q).level(0).a, inside(q)).mul(u.swell).toVar();
-    const dist = length(p.xz.sub(cameraPosition.xz)), y = float(0).toVar(), sx = float(0).toVar(), sz = float(0).toVar();
-    for (const w of SWELL) {
-      const ph = p.x.mul(w.dx).add(p.z.mul(w.dz)).mul(w.k).sub(env.u.time.mul(w.w)), L = 2 * Math.PI / w.k, fade = smoothstep(L * 9, L * 4, dist), a = fade.mul(w.A), c = cos(ph).mul(w.k);
-      y.addAssign(sin(ph).mul(a)); sx.addAssign(c.mul(a).mul(w.dx)); sz.addAssign(c.mul(a).mul(w.dz));
+  // The swell at a vertex: where it moves to, and its normal.
+  const base = attribute('position', 'vec3').add(u.center);
+  const swell = (out) => Fn(() => {
+    const p = base.xz, dist = length(p.sub(u.eye.xz)), calm = mix(CALM_MIN, 1, smoothstep(CALM_D0, CALM_D1, landAt(p, 0).r.mul(REACH))).toVar(), d = vec3(0).toVar(), n = vec4(0, 1, 0, 0).toVar();
+    for (const w of WAVES) {
+      const fade = smoothstep(w.f0, w.f1, dist).oneMinus().mul(calm), ph = p.x.mul(w.dx).add(p.y.mul(w.dz)).mul(w.k).sub(time.mul(w.w)), c = cos(ph).mul(fade).toVar(), s = sin(ph).mul(fade).toVar();
+      d.addAssign(vec3(c.mul(w.dx * w.steep / w.k), s.mul(w.A), c.mul(w.dz * w.steep / w.k))); n.subAssign(vec4(c.mul(w.dx * w.k * w.A), s.mul(w.steep), c.mul(w.dz * w.k * w.A), s.mul(-w.steep)));
     }
-    return vec4(y.mul(calm), sx.mul(calm), sz.mul(calm), calm);
+    return out === 'move' ? d : n;
   })();
-  const vs = varying(surf, 'vSwell');
-  mat.positionNode = Fn(() => {
-    const p = attribute('position', 'vec3').add(u.center);
-    let y = surf.x;
-    if (wake) y = y.add(wakeAt(p.xz).level(0).r.mul(wakeMask(p.xz)));
-    return vec3(p.x, y, p.z);
-  })();
+  const mat = new THREE.MeshBasicNodeMaterial({ fog: false });
+  mat.positionNode = Fn(() => { const p = base.add(swell('move')); return wake ? vec3(p.x, p.y.add(soft(wakeAt(p.xz).level(0).r).mul(wakeMask(p.xz))), p.z) : p; })();
+  const vn = varying(swell('normal'), 'vSea');          // xyz normal, w crest
 
-  const ripple = Fn(([p, layer, bias]) => texture(film, p).depth(layer).bias(bias));
   mat.colorNode = Fn(() => {
-    const P = positionWorld, toEye = cameraPosition.sub(P), dist = length(toEye), V = toEye.div(dist), q = mapUv(P.xz), inn = inside(q);
-    const li = mix(vec4(1, 1, 0, 1), texture(lightT, q), inn).toVar(), calm = li.a;
-    // Ripples: two sizes, each blended between two frames of the film.
-    const f = env.u.time.mul(10), fr = fract(f), l0 = int(mod(floor(f), 64)), l1 = int(mod(floor(f).add(1), 64)), f2 = int(mod(floor(env.u.time.mul(4.3)), 64));
-    const p1 = P.xz.div(16), p2 = vec2(P.x.mul(0.8).sub(P.z.mul(0.6)), P.x.mul(0.6).add(P.z.mul(0.8))).div(61);
-    const a = mix(ripple(p1, l0, 0), ripple(p1, l1, 0), fr).toVar(), f2b = int(mod(floor(env.u.time.mul(4.3)).add(1), 64)), b = mix(ripple(p2, f2, 0), ripple(p2, f2b, 0), fract(env.u.time.mul(4.3)));
-    const amp = mix(float(0.42), float(1.0), calm);
-    const near = smoothstep(260, 20, dist);
-    const sl = a.xy.sub(0.502).mul(2.4).mul(amp).mul(mix(0.45, 1.0, near)).add(b.xy.sub(0.502).mul(2.4).mul(calm).mul(0.75)).toVar();
-    // Close by, the smallest ripples too.
-    const c0 = ripple(P.xz.yx.div(5.3), l0, 0).xy.sub(0.502).mul(smoothstep(38, 4, dist));
-    sl.addAssign(c0.mul(1.1)); sl.addAssign(vs.yz);
-    const foam = float(0).toVar();
-    if (wake) {
-      const wm = wakeMask(P.xz), c = wakeAt(P.xz), e = 0.28;
-      const hx = wakeAt(P.xz.add(vec2(e, 0))).r, hz = wakeAt(P.xz.add(vec2(0, e))).r;
-      sl.addAssign(vec2(hx.sub(c.r), hz.sub(c.r)).div(e).mul(wm));
-      foam.assign(c.b.mul(wm));
-    }
-    const N = normalize(vec3(sl.x.negate(), 1, sl.y.negate())).toVar();
-    // Far away the waves are smaller than a pixel: what they do to the light is roughness.
-    const rough = mix(float(0.05), float(0.20), smoothstep(8, 420, dist)).mul(mix(0.55, 1.0, calm));
-    const nv = max(dot(N, V), 0.02), F = float(0.02).add(float(0.98).mul(pow(nv.oneMinus(), 5.0))).mul(rough.mul(1.6).oneMinus()).toVar();
+    const P = positionWorld, toCam = cameraPosition.sub(P), dist = length(toCam), V = toCam.div(dist).toVar(), p = P.xz, crest = vn.w;
+    // Ripples: layers of one wind-sea tile, each turned and drifting its own way, down to a hand's width close by.
+    const tile = (scale, turn, vx, vz) => { const c = Math.cos(turn), s = Math.sin(turn), q = vec2(p.x.mul(c).sub(p.y.mul(s)), p.x.mul(s).add(p.y.mul(c))).div(scale).add(vec2(vx, vz).mul(time)), t = texture(ripple, q), g = t.xy.sub(0.502); return { slope: vec2(g.x.mul(c).add(g.y.mul(s)), g.y.mul(c).sub(g.x.mul(s))), h: t.z }; };
+    const near = smoothstep(46, 6, dist), a = tile(19, 0.0, 0.021, 0.013), b = tile(7.3, 1.1, -0.034, 0.041), c = tile(71, -0.5, 0.006, -0.010), d = tile(2.6, 2.3, 0.07, -0.055);
+    const slope = a.slope.mul(0.55).add(b.slope.mul(0.38)).add(c.slope.mul(0.42)).add(d.slope.mul(near.mul(0.26))).toVar();
+    const foamIn = float(0).toVar();
+    if (wake) { const wm = wakeMask(p), w0 = wakeAt(p), e = 0.28, hx = wakeAt(p.add(vec2(e, 0))).r, hz = wakeAt(p.add(vec2(0, e))).r; slope.addAssign(vec2(soft(hx).sub(soft(w0.r)), soft(hz).sub(soft(w0.r))).div(e).mul(wm)); foamIn.assign(w0.b.mul(wm)); }
+    const N = normalize(vec3(vn.x.sub(slope.x), vn.y, vn.z.sub(slope.y))).toVar();
 
-    // ---- below ----
-    const T = normalize(V.negate().mul(1 / 1.333).add(N.mul(nv.div(1.333).sub(sqrt(max(float(1).sub(float(1).sub(nv.mul(nv)).div(1.777)), 0.02)))))).toVar();
-    const out = float(-26), bedAt = (xz) => { const k = mapUv(xz); return mix(out, texture(bedT, k).r, inside(k)); };
-    const down = max(T.y.negate(), 0.12), d0 = max(P.y.sub(bedAt(P.xz)), 0.02);
-    const h1 = P.xz.add(T.xz.div(down).mul(min(d0, 9))), d1 = max(P.y.sub(bedAt(h1)), 0.02);
-    const hit = P.xz.add(T.xz.div(down).mul(min(mix(d0, d1, 0.7), 12))).toVar(), depth = max(P.y.sub(bedAt(hit)), 0.02).toVar();
-    const path = depth.div(down);
-    const grain = texture(sandTex, hit.div(4.2)).r.mul(0.7).add(0.52);
-    const bed = texture(bedColor, mapUv(hit)).rgb.mul(grain);
-    const lh = texture(lightT, mapUv(hit)), cs = hit.add(env.u.sunDir.xz.mul(depth.mul(0.35)));
-    const ca = mix(ripple(cs.div(9.5), l0, 0.4).a, ripple(cs.div(9.5), l1, 0.4).a, fr), caust = mix(float(1), ca.mul(ca).mul(4), exp(depth.mul(-0.20)).mul(0.85).mul(smoothstep(0.05, 0.8, depth)));
-    const absorb = vec3(0.46, 0.088, 0.068);
-    const bedLight = env.u.sun.mul(lh.r).mul(0.19).mul(caust).add(env.u.up.mul(0.50).mul(lh.g)).add(env.LAMP.mul(lh.b.mul(lh.b)).mul(2.2));
-    const body = env.u.scatter.mul(env.u.up.mul(1.0).mul(li.g.mul(0.9).add(0.1)).add(env.u.sun.mul(li.r).mul(0.15)));
-    const veil = exp(absorb.mul(path.mul(0.55).add(depth.mul(0.35))).negate());
-    const under = bed.mul(bedLight).mul(exp(absorb.mul(path.add(depth.mul(0.9))).negate())).add(body.mul(veil.oneMinus()).mul(1.15)).toVar();
-    // Light through the crests that stand against the sun.
-    const back = pow(max(dot(V.negate(), normalize(vec3(env.u.sunDir.x, 0.05, env.u.sunDir.z))), 0), 3), crest = smoothstep(-0.05, 0.75, P.y);
-    under.addAssign(env.u.sun.mul(env.u.scatter).mul(crest).mul(back.mul(0.9).add(0.12)).mul(li.r).mul(1.2));
+    const lm = landAt(p).toVar(), shore = lm.r.mul(REACH), sun = lm.b, cover = lm.a;
+    // Far away the ripples are smaller than a pixel. On average they face the eye a little, so the sea stays darker than the sky.
+    const far = smoothstep(40, 600, dist), ndv = max(dot(N, V), mix(0.05, 0.13, far)), F = pow(ndv.oneMinus(), 5).mul(0.98).add(0.02);
 
-    // ---- above ----
-    const R0 = reflect(V.negate(), N), Rf = normalize(vec3(R0.x, sqrt(R0.y.mul(R0.y).add(0.0055)), R0.z)).toVar(), lod = rough.mul(13);
-    const az = atan(Rf.z, Rf.x).div(Math.PI / 4).add(8), A = texture(horA, q), B = texture(horB, q);
-    const wt = (i) => clamp(float(1).sub(abs(mod(az.sub(i).add(4), 8).sub(4))), 0, 1);
-    const wA = vec4(wt(0), wt(1), wt(2), wt(3)), wB = vec4(wt(4), wt(5), wt(6), wt(7));
-    const hz = dot(A, wA).add(dot(B, wB)).mul(Math.PI / 2).mul(inn).toVar(), elev = asin(clamp(Rf.y, 0, 1));
-    const land = smoothstep(hz.add(0.03), hz.sub(0.05), elev).mul(smoothstep(0.02, 0.07, hz));
-    const wall = normalize(vec3(Rf.x.negate(), 0.25, Rf.z.negate())), up = clamp(elev.div(max(hz, 0.05)), 0, 1);
-    const stone = mix(vec3(0.36, 0.33, 0.27), vec3(0.09, 0.13, 0.04), smoothstep(0.55, 0.9, up.add(a.z.sub(0.2).mul(0.3))));
-    const wallL = stone.mul(env.u.side.mul(li.g.mul(1.25).add(0.05)).add(env.u.sun.mul(max(dot(wall, env.u.lightDir), 0)).mul(0.55).mul(smoothstep(0.15, 0.8, up).mul(0.8).add(li.r.mul(0.2)))).add(env.LAMP.mul(li.b.mul(li.b)).mul(1.6)));
-    const above = mix(env.skyAt(Rf, lod), wallL, land).toVar();
-    // Sun glitter.
-    const H = normalize(V.add(env.u.sunDir)), nh = max(dot(N, H), 0), al = rough.mul(rough).add(0.0011), dd = nh.mul(nh).mul(al.mul(al).sub(1)).add(1);
-    const spec = al.mul(al).div(dd.mul(dd).mul(Math.PI)).mul(0.25).div(max(nv.mul(0.6).add(0.12), 0.12));
-    const glit = min(spec.mul(float(0.02).add(float(0.98).mul(pow(max(dot(H, V), 0).oneMinus(), 5)))), 14);
-    const col = mix(under, above, F).add(env.u.sun.mul(1.5).mul(glit).mul(li.r)).toVar();
-    // Lanterns glint in the cave.
-    col.addAssign(env.LAMP.mul(li.b.mul(li.b)).mul(pow(max(N.x.abs().add(N.z.abs()), 0), 2)).mul(3.2));
+    // Under the surface: the bed, a little this side of where the eye points.
+    const cosI = max(V.y, 0.04), sinR = sqrt(cosI.mul(cosI).oneMinus()).div(1.33), cosR = sqrt(sinR.mul(sinR).oneMinus()), d0 = lm.g.mul(DEPTH);
+    const bed = p.sub(normalize(V.xz.add(1e-5)).mul(d0).mul(sinR.div(cosR))).add(N.xz.mul(d0.mul(0.6))).toVar(), depth = landAt(bed).g.mul(DEPTH);
+    const patch = texture(ripple, bed.div(47)).z, grass = smoothstep(0.52, 0.72, patch).mul(smoothstep(1.2, 3.0, depth)), grain = texture(sand, bed.div(3.4)).rgb;
+    const bedCol = mix(vec3(0.86, 0.80, 0.63).mul(grain.g.mul(0.75).add(0.57)), vec3(0.09, 0.20, 0.14).mul(grain.g.mul(1.1).add(0.4)), grass.mul(0.75));
+    const c1 = texture(foam, bed.div(9.1).add(vec2(0.017, 0.011).mul(time))).b, c2 = texture(foam, bed.yx.div(11.7).sub(vec2(0.013, -0.019).mul(time))).b, ca = min(c1, c2), caust = ca.mul(ca).mul(5.5).sub(0.45).mul(exp(depth.mul(-0.48))).mul(smoothstep(0.1, 0.9, depth)).mul(smoothstep(90, 25, dist));
+    // Water takes the red out first, then the green; what is left where it is deep is the sea's own blue.
+    const path = depth.mul(float(1).add(float(1).div(max(cosR, 0.4)))), T = exp(vec3(-0.85, -0.21, -0.15).mul(path));
+    const under = env.u.sky.mul(0.75).add(env.u.sun.mul(sun).mul(0.18)), body = bedCol.mul(T).mul(caust.mul(sun.mul(0.55).add(0.25)).add(1)).add(vec3(0.004, 0.058, 0.130).mul(T.oneMinus())).mul(under).toVar();
+    // Light glowing through the crests that stand between you and the sun.
+    const Lh = normalize(vec3(env.u.sunDir.x, 0, env.u.sunDir.z)), toward = pow(max(dot(V.negate(), Lh), 0), 3), lift = clamp(crest.mul(1.8).add(0.15), 0, 1);
+    body.addAssign(vec3(0.022, 0.52, 0.40).mul(env.u.sunColor).mul(toward.mul(0.9).add(0.12)).mul(lift).mul(sun).mul(0.5));
 
-    // ---- foam ----
-    const fa = a.z, bub = texture(film, P.xz.div(3.1)).depth(l0).a, fine = texture(film, P.zx.div(0.93)).depth(l1).a, lace = smoothstep(0.24, 0.66, bub.mul(0.56).add(fine.mul(0.44)));
-    const shore = smoothstep(0.55, 0.05, d0.add(sin(env.u.time.mul(0.9).add(P.x.mul(0.21)).add(P.z.mul(0.17))).mul(0.16)).add(a.x.sub(0.5).mul(0.8))).mul(inn);
-    const caps = smoothstep(0.42, 0.95, fa.mul(0.7).add(P.y.mul(0.42))).mul(calm).mul(smoothstep(220, 40, dist).mul(0.7).add(0.3));
-    const w = foam.add(shore.mul(0.85)).add(caps.mul(0.8));
-    const dense = clamp(w.mul(1.25).sub(lace.oneMinus().mul(clamp(float(1.35).sub(w), 0, 1)).mul(0.85)), 0, 1);
-    const fl = env.u.sun.mul(li.r).mul(max(env.u.lightDir.y.add(dot(sl, env.u.lightDir.xz).mul(-0.8)), 0.12)).mul(0.9).add(env.u.up.mul(li.g).mul(0.75)).add(env.LAMP.mul(li.b.mul(li.b)).mul(2));
-    // Bubbles just under it turn the water pale.
-    col.assign(mix(col, col.add(env.u.scatter.mul(1.7).mul(fl)), clamp(foam.mul(1.3), 0, 1)));
-    col.assign(mix(col, fl.mul(0.86), dense.mul(0.94)));
-    return vec4(env.finish(col), 1);
+    // Reflection: sky, or the rock and trees that stand around the water.
+    const R0 = reflect(V.negate(), N), R = normalize(vec3(R0.x, abs(R0.y).add(0.03).add(far.mul(0.09)), R0.z)).toVar();
+    const horizon = cover.mul(1.3), landK = smoothstep(horizon.sub(0.14), horizon.add(0.1), R.y).oneMinus().mul(smoothstep(0.03, 0.2, cover));
+    const rock = mix(vec3(0.16, 0.22, 0.13), vec3(0.44, 0.42, 0.36), smoothstep(0.05, 0.6, R.y)).mul(env.u.sky.mul(1.1).add(env.u.sun.mul(sun).mul(0.3)));
+    const col = mix(body, mix(env.skyAt(R, mix(float(2.5), float(5.5), smoothstep(5, 260, dist))).mul(0.9), rock, landK), F).toVar();
+    // Sun glitter: sparks near you, a broad road of them far off. (Softer with distance, or they would flicker.)
+    const nh = max(dot(N, normalize(V.add(env.u.sunDir))), 0), mid = smoothstep(4, 120, dist);
+    const spec = pow(nh, mix(float(900), float(260), mid)).mul(mix(float(26), float(8.5), mid)).add(pow(nh, mix(float(160), float(90), far)).mul(1.6));
+    col.addAssign(env.u.sunColor.mul(spec).mul(sun).mul(env.u.clear).mul(landK.mul(0.7).oneMinus()));
+    // The hulls keep the light off the water under them.
+    const under2 = (h) => { const q = p.sub(h.xy), s = sin(h.z), k = cos(h.z), x = q.x.mul(k).sub(q.y.mul(s)).div(0.72), z = q.x.mul(s).add(q.y.mul(k)).div(1.75); return exp(x.mul(x).add(z.mul(z)).pow(1.6).negate()).mul(h.w); };
+    col.mulAssign(max(under2(u.hullA), under2(u.hullB)).mul(-0.62).add(1));
+
+    // Foam: whitecaps on the crests, a line along the shore, the wake. It thins from solid white into lace.
+    const l1 = texture(foam, p.div(8.7).add(slope.mul(0.012)).add(vec2(0.004, 0.003).mul(time))).r, l2 = texture(foam, p.yx.div(3.1).sub(vec2(0.006, -0.004).mul(time))).g, lace = l1.mul(0.72).add(l2.mul(0.34));
+    const caps = smoothstep(0.40, 0.72, crest.add(a.h.sub(0.5).mul(0.55))).mul(0.85), wash = sin(shore.mul(1.6).sub(time.mul(1.5)).add(a.h.mul(5))).mul(0.5).add(0.5);
+    const line = smoothstep(1.4, 0.1, shore).mul(wash.mul(0.5).add(0.25)).add(smoothstep(6.5, 0.8, shore).mul(wash).mul(0.34)), amount = clamp(max(max(caps, line), foamIn), 0, 0.86);
+    const white = clamp(smoothstep(amount.oneMinus().mul(0.95), amount.oneMinus().mul(0.95).add(0.5), lace.add(amount.mul(0.22))).mul(smoothstep(0.02, 0.16, amount)), 0, 1).mul(mix(float(0.95), float(0.6), smoothstep(120, 500, dist)));
+    const foamLit = env.u.sky.mul(1.05).add(env.u.sun.mul(sun).mul(max(dot(N, env.u.sunDir), 0).mul(0.7).add(0.22)));
+    // Bubbles under it turn the water pale.
+    col.addAssign(vec3(0.05, 0.30, 0.30).mul(under).mul(clamp(foamIn, 0, 1)).mul(0.55));
+    return vec4(env.finish(mix(col, foamLit, white)), 1);
   })();
   const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; mesh.renderOrder = 5;
 
   // ---------- the same swell on the CPU ----------
-  const lightBytes = new Uint8Array(lightRaw), [mh, mw] = M.waterlight, clampN = (v, a, b) => (v < a ? a : v > b ? b : v), ss = (a, b, x) => { x = clampN((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
-  function calmAt(x, z) {
-    const qx = (x - rect[0]) / size[0], qz = (z - rect[1]) / size[1], inn = ss(0, 0.02, Math.min(qx, qz, 1 - qx, 1 - qz)); if (inn <= 0) return 1;
-    const fx = clampN(qx * mw - 0.5, 0, mw - 1.001), fz = clampN(qz * mh - 0.5, 0, mh - 1.001), i = fx | 0, j = fz | 0, a = fx - i, b = fz - j, o = (jj, ii) => lightBytes[(jj * mw + ii) * 4 + 3] / 255;
-    return 1 + ((o(j, i) * (1 - a) + o(j, i + 1) * a) * (1 - b) + (o(j + 1, i) * (1 - a) + o(j + 1, i + 1) * a) * b - 1) * inn;
+  const cam = { x: 0, z: 0 }, d = { x: 0, y: 0, z: 0 }, ss = THREE.MathUtils.smoothstep; let calm = 1;
+  function move(x, z, t) {
+    d.x = d.y = d.z = 0; const dist = Math.hypot(x - cam.x, z - cam.z);
+    for (const w of WAVES) {
+      const fade = (1 - ss(dist, w.f0, w.f1)) * calm; if (fade <= 0) continue;
+      const ph = w.k * (w.dx * x + w.dz * z) - w.w * t, c = Math.cos(ph), h = (w.steep * fade) / w.k; d.x += w.dx * h * c; d.z += w.dz * h * c; d.y += w.A * fade * Math.sin(ph);
+    }
+    return d;
   }
-  function heightAt(x, z, t) { let y = 0; for (const w of SWELL) y += w.A * Math.sin((x * w.dx + z * w.dz) * w.k - t * w.w); return y * calmAt(x, z) * u.swell.value; }
-  // Height and its rate of change, for hulls: { y, vy }.
-  function sample(x, z, t, out) { let y = 0, v = 0; for (const w of SWELL) { const ph = (x * w.dx + z * w.dz) * w.k - t * w.w; y += w.A * Math.sin(ph); v -= w.A * w.w * Math.cos(ph); } const c = calmAt(x, z) * u.swell.value; out.y = y * c; out.vy = v * c; return out; }
-  // The light that reaches the water at a point: sky, sun and lanterns, 0..1.
-  function light(x, z, out) {
-    const qx = (x - rect[0]) / size[0], qz = (z - rect[1]) / size[1]; if (qx <= 0 || qz <= 0 || qx >= 1 || qz >= 1) { out.x = out.y = 1; out.z = 0; return out; }
-    const fx = clampN(qx * mw - 0.5, 0, mw - 1.001), fz = clampN(qz * mh - 0.5, 0, mh - 1.001), i = fx | 0, j = fz | 0, a = fx - i, b = fz - j, o = (k) => { const at = (jj, ii) => lightBytes[(jj * mw + ii) * 4 + k]; return ((at(j, i) * (1 - a) + at(j, i + 1) * a) * (1 - b) + (at(j + 1, i) * (1 - a) + at(j + 1, i + 1) * a) * b) / 255; };
-    out.x = o(1); out.y = o(0); const l = o(2); out.z = l * l * 3; return out;
+  function heightAt(x, z, t) {
+    // Undo the sideways shift of the waves with two fixed-point steps.
+    calm = CALM_MIN + (1 - CALM_MIN) * ss(Math.min(40, landDist(x, z)), CALM_D0, CALM_D1); let px = x, pz = z;
+    for (let i = 0; i < 2; i++) { move(px, pz, t); px = x - d.x; pz = z - d.z; } return move(px, pz, t).y;
   }
-  return { mesh, uniforms: u, heightAt, sample, calmAt, light, film, update(t, eye) { u.center.value.set(eye.x, 0, eye.z); if (wake) u.wakeRect.value.set(wake.rect.x, wake.rect.y, wake.rect.z, 1); } };
+  return {
+    mesh, uniforms: u, heightAt, t: 0,
+    // eye: the head; crafts: the two jetskis, for their shade.
+    update(eye, crafts) {
+      cam.x = eye.x; cam.z = eye.z; u.eye.value.copy(eye); u.center.value.set(Math.round(eye.x * 2) / 2, 0, Math.round(eye.z * 2) / 2); if (wake) u.wakeRect.value.set(wake.rect.x, wake.rect.y, wake.rect.z, 1);
+      [u.hullA, u.hullB].forEach((h, i) => { const c = crafts[i]; h.value.set(c.x, c.z, c.yaw, Math.max(0, 1 - Math.max(0, c.y + 0.2 - heightAt(c.x, c.z, this.t)) * 0.8)); });
+    },
+  };
 }

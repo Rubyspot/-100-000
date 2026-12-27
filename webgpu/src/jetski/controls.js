@@ -5,8 +5,6 @@
 //     right fist on the grip is full throttle, lifting the index finger off
 //     eases off, opening the hand lets go. (throttleHand: 'any' lets either
 //     hand do it.)
-//   - The boost is the left index finger, lifted and squeezed (left trigger,
-//     or Shift).
 //   - Steer by turning the fist like a dial, by turning it like a handlebar,
 //     or by pushing the grip forward and pulling it back around the bar's
 //     pivot. All three add up, so whatever feels natural works.
@@ -59,7 +57,7 @@ export function createControls({ holder, rig, options = {} }) {
 
   const hands = ['left', 'right'].map((side, index) => {
     return {
-      side, index, squeeze: false, src: null, seen: false, lostFor: 9, closed: false, pinching: false, grabbing: false, grabbedAt: 0, ratio: 2, armed: false,
+      side, index, src: null, seen: false, lostFor: 9, closed: false, pinching: false, grabbing: false, grabbedAt: 0, ratio: 2, armed: false,
       trigger: 2, gas: 0,                            // curl of the index finger, and the throttle it gives
       joints: new Float32Array(JOINTS * 3),          // in the holder's space
       palm: new THREE.Vector3(), knuckle: new THREE.Vector3(), tip: new THREE.Vector3(),
@@ -144,7 +142,7 @@ export function createControls({ holder, rig, options = {} }) {
   const ctrlNeutral = new Map();
   const input = {
     throttle: 0, steer: 0, engaged: false, gripL: false, gripR: false, riding: 0, device: 'none',
-    pointers: [], freeHands: [], confirm: false, back: false, grabbed: null, handsSeen: 0, boost: false,
+    pointers: [], freeHands: [], confirm: false, back: false, grabbed: null, handsSeen: 0,
   };
   const pointerPool = Array.from({ length: 6 }, () => new THREE.Vector3());
 
@@ -153,7 +151,7 @@ export function createControls({ holder, rig, options = {} }) {
   // when allowFit is set and a hand takes hold a little off the grip).
   function update(dt, now, { frame, session, ref }, layout, allowFit = false) {
     let throttle = 0, steer = 0, engaged = false, device = 'none';
-    input.pointers.length = 0; input.freeHands.length = 0; input.confirm = false; input.back = false; input.boost = false; input.grabbed = null;
+    input.pointers.length = 0; input.freeHands.length = 0; input.confirm = false; input.back = false; input.grabbed = null;
     let nPointer = 0;
     const pointer = (p) => { if (nPointer < pointerPool.length) input.pointers.push(pointerPool[nPointer++].copy(p)); };
     rig.updateMatrix();
@@ -201,8 +199,6 @@ export function createControls({ holder, rig, options = {} }) {
           // is full throttle, lifted off the grip it eases off. A pinch is full.
           const want = h.pinching ? 1 : clamp((1.8 - h.trigger) / 0.35, 0, 1);
           h.gas += (want - h.gas) * Math.min(1, dt * 12);
-          // The left index finger is the boost: lift it, then squeeze.
-          if (h.index === 0) { if (h.trigger > 1.72) h.squeeze = true; else if (h.squeeze && h.trigger < 1.45) { h.squeeze = false; input.boost = true; } }
         } else input.freeHands.push(h.palmWorld);
       } else {
         h.lostFor += dt;
@@ -261,7 +257,6 @@ export function createControls({ holder, rig, options = {} }) {
         } else ctrlNeutral.delete(src);
         const ax = gp.axes.length >= 4 ? gp.axes[2] : gp.axes[0] || 0;
         if (Math.abs(ax) > 0.15) steer = -ax;
-        if (src.handedness === 'left' && trig > 0.6) input.boost = true;
         if (gp.buttons[4] && gp.buttons[4].pressed) input.confirm = true;
         if (gp.buttons[5] && gp.buttons[5].pressed) input.back = true;
       }
@@ -273,7 +268,6 @@ export function createControls({ holder, rig, options = {} }) {
     if (Math.abs(keySteer) > 0.01) { steer = keySteer; device = 'keys'; }
     if (keys.has('KeyW') || keys.has('ArrowUp')) { throttle = 1; device = 'keys'; }
     if (keys.has('Space') || keys.has('KeyW') || keys.has('ArrowUp')) engaged = true;
-    if (keys.has('ShiftLeft') || keys.has('ShiftRight')) input.boost = true;
     if (keys.has('KeyR') || keys.has('Enter')) input.confirm = true;
     if (keys.has('Escape') || keys.has('KeyB')) input.back = true;
 

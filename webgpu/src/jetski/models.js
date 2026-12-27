@@ -63,11 +63,14 @@ export async function createSki({ env, paint, font, riser = SEAT.riser }) {
   const hull = new THREE.Mesh(geos[0], mat), stick = new THREE.Mesh(geos[1], mat); hull.position.z = -(pivot[2] + SEAT.ahead);
   stick.position.set(0, -pivot[1], -pivot[2]); bar.position.set(0, pivot[1] + riser, -SEAT.ahead); bar.add(stick); body.add(hull, bar);
   const grips = [-0.300, 0.300].map((x) => { const g = new THREE.Object3D(); g.position.set(x, -0.021, 0.071); bar.add(g); return g; });
-  const sample = { x: 1, y: 1, z: 0 };
+  const sample = { x: 1, y: 1, z: 0 }, splash = { y: 0, vy: 0, p: 0, vp: 0 };
   return { root, body, bar, grips, mat, light, eye: new THREE.Vector3(0, bar.position.y + SEAT.below, 0),
-    // steady: how much of the hull's own rocking shows (less for the one you sit on).
+    // Hitting the water after a jump: the hull plunges, then rears up out of its own splash. (For the eye only: the ride is craft.js.)
+    plunge(v) { splash.vy = -Math.min(4, v * 0.8); splash.vp = Math.min(2.6, v * 0.55); },
+    // steady: how much of the hull's lean shows (less for the one you sit on).
     place(c, water, dt, steady = 1) {
-      root.position.set(c.x, c.y, c.z); root.rotation.y = c.yaw; body.rotation.set(c.pitch * (0.4 + 0.6 * steady), 0, c.roll * steady, 'YXZ'); bar.rotation.y = c.steer * 0.42;
+      for (let h = Math.min(dt, 0.05), k = 0; k < 4; k++) { const e = h / 4; splash.vy += (-26 * splash.y - 5 * splash.vy) * e; splash.y += splash.vy * e; splash.vp += (-17 * splash.p - 4 * splash.vp) * e; splash.p += splash.vp * e; }
+      root.position.set(c.x, c.y + splash.y, c.z); root.rotation.y = c.yaw; body.rotation.set(c.pitch + splash.p, 0, c.lean * steady, 'YXZ'); bar.rotation.y = c.steer * 0.42;
       water.light(c.x, c.z, sample); const k = Math.min(1, dt * 7), l = light.value; l.x += (sample.x - l.x) * k; l.y += (sample.y - l.y) * k; l.z += (sample.z - l.z) * k;
     } };
 }
@@ -76,14 +79,14 @@ export async function createSki({ env, paint, font, riser = SEAT.riser }) {
 // the bar with both hands. Scan units, y down, facing -z: the middle of her
 // hands. The rigged Jane takes this place when she is ready.
 const SCAN = { file: 'jane-jetski-75k.spz', unit: 1.75 / 1.80, hands: [-0.068, -1.1505, -0.478] };
-export async function createJane({ renderer, ski, light }) {
+export async function createJane({ renderer, ski }) {
   const { GpuArrays, SplatCollection, SplatGenerator, SplatRenderer, loadSplats } = await import('@sparkjsdev/radix');
   const arrays = GpuArrays.fromData(renderer, await loadSplats(ASSETS + SCAN.file)), anchor = new THREE.Object3D(), k = SCAN.unit, [hx, hy, hz] = SCAN.hands;
-  anchor.rotation.z = Math.PI; anchor.scale.setScalar(k); anchor.position.set(hx * k, ski.bar.position.y - 0.015 + hy * k, ski.bar.position.z + 0.06 - hz * k); ski.body.add(anchor);
-  // Her scan was lit evenly in a studio: tint it to where she rides.
-  const tint = uniform(new THREE.Vector3(1, 1, 1)), generator = SplatGenerator.forArrays(arrays, { sh: 0, modifiers: [(splat) => { const s = splat.toVar(); s.get('rgb').assign(s.get('rgb').mul(tint)); return s; }] });
+  anchor.rotation.z = Math.PI; anchor.scale.setScalar(k); anchor.position.set(hx * k, ski.bar.position.y + hy * k, ski.bar.position.z - hz * k); ski.body.add(anchor);
+  // Her own colours, as in the room and the first race.
+  const generator = SplatGenerator.forArrays(arrays, { sh: 0 });
   const on = new SplatCollection([{ count: arrays.count, generator, data: { splats: arrays }, matrixWorld: () => anchor.matrixWorld }]);
   const splats = new SplatRenderer({ renderer, collection: on, params: { maxStdDev: 2.4 }, objectParams: { blurAmount: 0.1, clipXY: 1.2, minPixelRadius: 0.5, maxPixelRadius: 256 } });
   splats.frustumCulled = false; splats.renderOrder = 8; let shown = true;
-  return { splats, anchor, tint, show(v) { if (v === shown) return; shown = v; splats.collection = v ? on : SplatCollection.EMPTY; }, update() { const l = light.value; tint.value.set(0.24 + l.x * 0.50 + l.y * 0.36 + l.z * 0.7, 0.23 + l.x * 0.46 + l.y * 0.20 + l.z * 0.35, 0.26 + l.x * 0.50 + l.y * 0.10 + l.z * 0.12); } };
+  return { splats, anchor, show(v) { if (v === shown) return; shown = v; splats.collection = v ? on : SplatCollection.EMPTY; } };
 }

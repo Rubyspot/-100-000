@@ -4,17 +4,18 @@
 //   const game = createJetski(ctx); await game.ready;
 //   game.start(); each frame: game.update(f); game.stop(); game.dispose();
 //
-// One lap, about two minutes, of a drowned limestone country: a lagoon, a
-// canyon, a sea cave with lanterns, a slalom, five jump ramps. Gulls drop a
-// trail of $100 bills along the line. Jane races you. Riding well (bills in a
-// row, close passes, slalom, big air, her slipstream) fills the boost.
-import { ASSETS, LIGHT, THREE, createEnv, gunzip, loadTexture } from './env.js';
+// The first race (jetski/) on WebGPU: its lap of a tropical lagoon with rock
+// canals, inflatable ramps and arches at sunset, its handling, rules and
+// rider, with finer land, real textures and a better sea. New since then: how
+// a jetski hits the water after a jump, with a sheet of spray and a wave that
+// rolls away from it (wake.js, spray.js).
+import { ASSETS, THREE, createEnv, gunzip, loadTexture } from './env.js';
 import { createLand } from './land.js';
 import { createPlants } from './plants.js';
 import { createWater } from './water.js';
 import { createWake } from './wake.js';
-import { createCourse } from './course.js';
-import { Craft, TOP, bump, hitLand, hitThings, moveThings, pilot } from './craft.js';
+import { RAMP_LEN, createIsland } from './island.js';
+import { Craft, bumpCrafts } from './craft.js';
 import { SEAT, createJane, createSki } from './models.js';
 import { createProps } from './props.js';
 import { MAX_COMBO, STEP_VALUE, createBills } from './bills.js';
@@ -25,30 +26,31 @@ import { COLORS, clock, createHud, loadFonts, money } from './hud.js';
 import { Sfx } from './sfx.js';
 
 export const GOAL = 100000;
-const START_BACK = 14, UP = new THREE.Vector3(0, 1, 0), clamp = THREE.MathUtils.clamp;
+const START_BACK = 12, REST = -0.2, UP = new THREE.Vector3(0, 1, 0), clamp = THREE.MathUtils.clamp;
 const TRACKS = ['indecision-let-that-go.mp3', 'seagulls-love-too.mp3', 'on-my-own.mp3'].map((f) => new URL('../../../jetski/audio/' + f, import.meta.url).href);
 const pick = (l) => l[(Math.random() * l.length) | 0];
 
 export function createJetski(ctx) {
   const { renderer, params = new URLSearchParams() } = ctx, num = (k, d) => (params.has(k) && Number.isFinite(+params.get(k)) ? +params.get(k) : d), flag = (k, d = true) => (params.has(k) ? !['0', 'off', 'false'].includes(params.get(k)) : d);
-  const O = { time: params.get('time') === 'day' ? 'day' : 'sunset', steer: num('steer', 1.3), assist: num('assist', 0.35), heave: num('heave', 1), back: num('back', 65), throttle: params.get('throttle') === 'any' ? 'any' : 'right', music: flag('music'), vignette: flag('vignette'), splat: flag('splat'), auto: params.get('auto'), at: params.has('at') ? num('at', 0) : null, ...ctx.options?.jetski };
+  const O = { steer: num('steer', 1.3), heave: num('heave', 1), back: num('back', 65), throttle: params.get('throttle') === 'any' ? 'any' : 'right', music: flag('music'), vignette: flag('vignette'), splat: flag('splat'), auto: params.get('auto'), at: params.has('at') ? num('at', 0) : null, ...ctx.options?.jetski };
   const scene = new THREE.Scene(), holder = new THREE.Group(); scene.add(holder);      // the holder follows the jetski; the rig sits in it
   let env, land, plants, water, wake, course, props, bills, spray, hands, controls, hud, sfx, janeSplat = null, built = false, active = false, eyeY = 1.5;
   const me = { c: new Craft(), ski: null }, jane = { c: new Craft(), ski: null };
   const layout = { grips: [new THREE.Vector3(), new THREE.Vector3()], pivot: new THREE.Vector3(), fit: new THREE.Vector3() };
-  const race = {}, ai = {}; let now = 0, viewY = -0.27, fade = 0, fadeTo = 0, calibrated = false, calibAt = 0, scrape = 0, missCool = 0, slapCool = 0, closeCool = 0, exiting = false, again = false, engineP = null, engineJ = null, panJ = null, rate = 0, backAside = false, keep = null, gullAt = 3;
+  const race = {}, ai = {}; let now = 0, viewY = REST, fade = 0, fadeTo = 0, calibrated = false, calibAt = 0, scrape = 0, missCool = 0, slapCool = 0, exiting = false, again = false, engineP = null, engineJ = null, panJ = null, rate = 0, backAside = false, keep = null, gullAt = 3;
 
   const ready = (async () => {
-    const [data, font, collision] = await Promise.all([fetch(ASSETS + 'course.json').then((r) => r.json()), loadFonts(), gunzip('collision.bin.gz')]);
-    const light = LIGHT[O.time]; env = createEnv({ sunDir: new THREE.Vector3(...data.sun), skyTexture: await loadTexture(light.sky, { aniso: 1 }), light }); course = createCourse(data, collision); wake = createWake(renderer);
-    const swell = 1; [land, plants, water] = await Promise.all([createLand({ env, rect: data.rect }), createPlants({ env, course: data }), createWater({ env, course: data, wake, swell })]); water.t = 0;
-    [props, bills, me.ski, jane.ski] = await Promise.all([createProps({ env, course, data, font }), createBills({ env, course, water, onPickup, onMiss, onDrop: (g) => { if (Math.random() < 0.5) call(g); } }), createSki({ env, paint: 'player', font }), createSki({ env, paint: 'jane', font, riser: 0 })]);
+    const [data, font, shore, map, sky, sand] = await Promise.all([fetch(ASSETS + 'course.json').then((r) => r.json()), loadFonts(), gunzip('shore.bin.gz'), gunzip('watermap.bin.gz'), loadTexture('sky.webp', { srgb: false, aniso: 1 }), loadTexture('sand.webp')]);
+    env = createEnv({ sunDir: new THREE.Vector3(...data.sun), skyTexture: sky, cloudAtSun: data.cloudAtSun }); course = createIsland(data, shore, map); wake = createWake(renderer);
+    const [ripple, foam] = await Promise.all(['ripple.webp', 'foam.webp'].map((f) => loadTexture(f, { srgb: false, aniso: 8 }))); water = createWater({ env, map, ripple, foam, sand, landDist: course.landDist, wake }); water.light = course.light;
+    [land, plants] = await Promise.all([createLand({ env, sand }), createPlants({ env, course: data })]);
+    [props, bills, me.ski, jane.ski] = await Promise.all([createProps({ env, course, data, land, font }), createBills({ env, course, water, onPickup, onMiss, onDrop: (g) => { if (Math.random() < 0.5) call(g); } }), createSki({ env, paint: 'player', font }), createSki({ env, paint: 'jane', font, riser: 0 })]);
     spray = createSpray({ env }); spray.surface = (x, z) => water.heightAt(x, z, now); scene.add(env.dome, land.group, plants.group, water.mesh, props.group, bills.group, spray.mesh, me.ski.root, jane.ski.root);
     eyeY = me.ski.eye.y; const b = me.ski.bar.position, g = me.ski.grips[1].position; layout.pivot.copy(b); layout.grips[0].set(-g.x, b.y + g.y, b.z + g.z); layout.grips[1].set(g.x, b.y + g.y, b.z + g.z);
     const rigStand = new THREE.Group(); holder.add(rigStand); hands = createHands({ env, light: me.ski.light, parent: rigStand }); hands.stand = rigStand; await hands.ready;
     controls = createControls({ holder, rig: ctx.rig, options: { gain: O.steer, throttleHand: O.throttle } });
     hud = createHud({ holder, font, eyeY, embedded: true, goal: GOAL, maxCombo: MAX_COMBO }); hud.attach(me.ski);
-    if (O.splat) janeSplat = await createJane({ renderer, ski: jane.ski, light: jane.ski.light }).catch((e) => (console.warn('Jane\'s scan did not load:', e), null)); if (janeSplat) scene.add(janeSplat.splats);
+    if (O.splat) janeSplat = await createJane({ renderer, ski: jane.ski }).catch((e) => (console.warn('Jane\'s scan did not load:', e), null)); if (janeSplat) scene.add(janeSplat.splats);
     sfx = new Sfx(ctx.listener); await Promise.all([sfx.loadRecorded().catch(() => {}), sfx.loadEngine()]);
     built = true; reset(); race.state = 'off'; place(0.016, false);
     // Everything that will ever show is compiled now, not on its first frame in the headset.
@@ -59,25 +61,23 @@ export function createJetski(ctx) {
 
   // ---------- race state ----------
   function reset() {
-    const n = course.n, i = O.at !== null ? course.at(O.at) : (n - Math.round(START_BACK / course.step)) % n, d = O.at !== null ? i * course.step : -START_BACK, yaw = Math.atan2(-course.tx[i], -course.tz[i]);
-    for (const [who, s] of [[me, -2.6], [jane, 2.6]]) { const x = course.x[i] + course.rx(i) * s, z = course.z[i] + course.rz(i) * s; who.c.reset(x, z, yaw, water.heightAt(x, z, now)); who.c.lastI = i; }
-    Object.assign(race, { state: 'ready', clock: 0, i, dist: d, lat: 0, finish: null, rank: 2, count: 3, beep: 4, readyAt: now, msg: 0, barkAt: now - 4, stuck: 0, lost: 0, wrong: 0, gate: 1, meter: 0.25, bonus: 0, air: 0, ramp: false, half: false, goal: false, more: 1, max: false, hits: 0, greeted: false, shift: 0, noGas: 0, boostSaid: false, slalom: 0, sl: 0, result: null, shown: false, doneAt: 0, draft: 0, close: 0, closeHits: 0, cave: false, lastBoost: -9 });
-    Object.assign(ai, { i, dist: d, finish: null, side: 0 }); while (race.gate < course.gates.length && course.gates[race.gate].d < d) race.gate++; while (race.sl < course.slalom.length && course.slalom[race.sl].i * course.step < d) race.sl++;
-    for (const o of course.things) { o.x = o.hx; o.z = o.hz; o.vx = o.vz = 0; }
+    const d = O.at !== null ? course.idxOfCp(O.at) * course.step : -START_BACK, i = course.idxAt(d), yaw = Math.atan2(-course.tx[i], -course.tz[i]);
+    for (const [who, s] of [[me, -3.4], [jane, 3.4]]) { const c = who.c; c.reset(course.x[i] + course.rx(i) * s, course.z[i] + course.rz(i) * s, yaw); c.y = height(c.x, c.z) - 0.2; c.thrustScale = 1; c.slam = 0; }
+    Object.assign(race, { state: 'ready', clock: 0, i, dist: d, lat: 0, off: 0, finish: null, rank: 2, count: 3, beep: 4, readyAt: now, msg: 0, barkAt: now - 4, stuck: 0, lost: 0, wrong: 0, gate: 1, air: 0, ramp: false, half: false, goal: false, more: 1, max: false, hits: 0, greeted: false, shift: 0, noGas: 0, last: false, result: null, shown: false, doneAt: 0 });
+    Object.assign(ai, { i, dist: d, lat: 0, off: 0, finish: null, side: 0 }); while (race.gate < course.gates.length && course.gates[race.gate].idx * course.step < d) race.gate++;
+    course.resetThings();
     viewY = me.c.y; layout.fit.set(0, 0, 0); wake.reset(); spray.reset(); bills.reset(now, Math.max(0, d)); controls.release(); hud.results(null, now); hud.panel(''); exiting = false; if (O.auto && O.at !== null) race.state = 'race';
   }
   const bark = (text, force = false) => { if (!force && now - race.barkAt < 6) return; race.barkAt = now; hud.say(text, now); };
   const say = (a, b, color, s = 1.5) => { race.msg = now + s; hud.panel(a, b, { color }); };
   const at3 = { x: 0, y: 0, z: 0 }, at = (x, y, z) => { at3.x = x; at3.y = y; at3.z = z; return at3; };
   const call = (g) => sfx.gull(at(g.x, g.y, g.z));
-  const fill = (v) => { const was = race.meter; race.meter = Math.min(1, race.meter + v); if (was < 1 && race.meter >= 1) { sfx.chime(4); if (!race.boostSaid) { race.boostSaid = true; say('BOOST!', f0.xr ? 'Lift and squeeze the left index finger' : 'Hold Shift', COLORS.yellow, 1.8); } } };
-  const cash = (v) => { race.bonus += v; };
-  const total = () => bills.state.money + race.bonus;
+  const total = () => bills.state.money;
   function haptic(power, ms) { for (const s of f0.session?.inputSources || []) try { s.gamepad?.hapticActuators?.[0]?.pulse(Math.min(1, power), ms); } catch { /* none */ } }
 
   function onPickup(b, v) {
-    const s = bills.state; sfx.pickup(s.combo, b.gold); hud.pop('+' + money(v), b.gold ? COLORS.mint : s.combo >= MAX_COMBO ? COLORS.yellow : COLORS.cream); fill(b.gold ? 0.35 : 0.035 + s.combo * 0.002); haptic(0.25, 25);
-    if (b.gold) bark(pick(['Golden! Ten grand, just like that!', 'Ooh, the gold one!']), true);
+    const s = bills.state; sfx.pickup(s.combo, b.gold); hud.pop('+' + money(v), b.gold ? COLORS.mint : s.combo >= MAX_COMBO ? COLORS.yellow : COLORS.cream); const c = me.c; c.thrustScale = 1 + 0.012 * s.combo; haptic(0.25, 25);
+    if (b.gold) { c.boost = Math.max(c.boost, 1.6); sfx.boost(); bark(pick(['Golden! Ten grand, just like that!', 'Ooh, the gold one!']), true); }
     if (s.combo >= MAX_COMBO && !race.max) { race.max = true; say('CRISPY x10!', `Every bill is ${money(STEP_VALUE * MAX_COMBO)} now`, COLORS.pink, 1.6); sfx.chime(5); }
     if (!race.half && total() >= GOAL / 2) { race.half = true; bark('Halfway to a hundred grand. Keep flowing!', true); }
     if (!race.goal && total() >= GOAL) { race.goal = true; say('$100,000!', 'It happened with ease', COLORS.yellow, 2.8); sfx.fanfare(true); bark('Blessings to you! A hundred thousand!', true); }
@@ -92,70 +92,71 @@ export function createJetski(ctx) {
   function calibrate() {
     if (!readHead()) return; const r = _a.set(1, 0, 0).applyQuaternion(hq), yaw = Math.atan2(-r.z, r.x), rig = ctx.rig; rig.rotation.set(0, -yaw, 0); _b.set(head.x, 0, head.z).applyAxisAngle(UP, -yaw); rig.position.set(-_b.x, eyeY - head.y, -_b.z); rig.updateMatrix(); layout.fit.set(0, 0, 0); calibrated = true; calibAt = now;
   }
-  const lean = { x: 0, z: 0 };
   function seat(dt) {
-    const rig = ctx.rig; if (!f0.xr) { calibrated = true; rig.position.set(0, eyeY, 0); rig.rotation.set(0, 0, 0); ctx.camera.position.set(0, 0, 0); ctx.camera.rotation.set(num('look', -0.13), 0, 0); lean.x = lean.z = 0; return; }
+    const rig = ctx.rig; if (!f0.xr) { calibrated = true; rig.position.set(0, eyeY, 0); rig.rotation.set(0, 0, 0); ctx.camera.position.set(0, 0, 0); ctx.camera.rotation.set(num('look', -0.13), 0, 0); return; }
     if (!calibrated) return calibrate(); if (!readHead()) return; rig.updateMatrix(); const h = _a.copy(head).applyMatrix4(rig.matrix), riding = race.state !== 'ready'; if (riding) h.add(layout.fit);
-    // Leaning the body leans the hull, sideways and back.
-    lean.x += ((Math.abs(h.x) < 0.05 ? 0 : -clamp(h.x / 0.24, -1, 1)) - lean.x) * Math.min(1, dt * 8); lean.z += (clamp((h.z - 0.02) / 0.22, -1, 1) - lean.z) * Math.min(1, dt * 8);
     // Sat down, stood up or shifted: the seat follows.
     const far = riding ? Math.abs(h.y - eyeY) > 0.3 || Math.hypot(h.x, h.z) > 0.45 : Math.hypot(h.x, h.z) > 0.3 || Math.abs(h.y - eyeY) > 0.22; race.shift = far ? race.shift + dt : 0;
     if (riding && race.shift > 1.5) { race.shift = 0; layout.fit.x -= h.x; layout.fit.y += eyeY - h.y; layout.fit.z -= h.z; } else if (!riding && race.shift > 0.8 && now - calibAt > 1 && !controls.input.riding) { race.shift = 0; calibrate(); }
   }
 
-  // ---------- the ride ----------
-  const world = { water: (x, z, o) => water.sample(x, z, now, o), ramp: (x, z) => course.rampHeight(x, z) }, height = (x, z) => water.heightAt(x, z, now), drive = { throttle: 0, steer: 0, lean: 0, pitch: 0 }, idle = { throttle: 0, steer: 0, lean: 0, pitch: 0 };
-  function advance(s, c) { const i = course.nearest(c.x, c.z, s.i); let d = i - s.i; if (d > course.n / 2) d -= course.n; if (d < -course.n / 2) d += course.n; s.i = i; s.dist += d * course.step; s.lat = (c.x - course.x[i]) * course.rx(i) + (c.z - course.z[i]) * course.rz(i); }
+  // ---------- the ride (the first race's rules) ----------
+  const height = (x, z) => water.heightAt(x, z, now), world = { surface: height, rampHeight: (x, z) => course.rampHeight(x, z) }, drive = { throttle: 0, steer: 0 }, idle = { throttle: 0, steer: 0 }, ahead = { ramp: null, d: Infinity };
+  function advance(s, c) { const q = course.nearest(c.x, c.z, s.i); let d = q.idx - s.i; if (d > course.n / 2) d -= course.n; if (d < -course.n / 2) d += course.n; s.i = q.idx; s.dist += d * course.step; s.lat = q.lat; s.off = q.dist; }
+  // The ramp a rider at sample i is heading into, and how far its middle is (one just passed counts, down to -10 m).
+  function rampAhead(i) { ahead.ramp = null; ahead.d = Infinity; for (const r of course.ramps) { let d = (r.idx - i + course.n) % course.n; if (d > course.n / 2) d -= course.n; d *= course.step; if (d > -10 && d < ahead.d) { ahead.d = d; ahead.ramp = r; } } return ahead; }
+  // Steers along the racing line: aim at a point ahead and close the sideways gap. Ramps are taken in the middle.
+  function follow(c, s, lat, gain = 2.6) {
+    const i = course.idxAt(s.dist + 6 + c.speed * 0.5), l = course.lineLat[i] + lat, { ramp, d } = rampAhead(s.i); let tx = course.x[i] + course.rx(i) * l, tz = course.z[i] + course.rz(i) * l, cross = s.lat - (course.lineLat[s.i] + lat);
+    if (ramp && d - RAMP_LEN / 2 < 30 && d + RAMP_LEN / 2 > 2) { const side = clamp(lat, -1.4, 1.4); tx = ramp.start.x + ramp.t.x * RAMP_LEN + ramp.r.x * side; tz = ramp.start.z + ramp.t.z * RAMP_LEN + ramp.r.z * side; cross = 0; }
+    return clamp(course.wrap(Math.atan2(-(tx - c.x), -(tz - c.z)) - c.yaw) * gain + clamp(cross, -4, 4) * 0.09 - c.yawRate * 0.28, -1, 1);
+  }
   function janeRides(dt) {
-    const c = jane.c, p = me.c; advance(ai, c); if (race.state !== 'race' && race.state !== 'done') return idle; const i = ai.i, dx = p.x - c.x, dz = p.z - c.z, parked = race.state === 'done'; let side = 0; const room = Math.min(parked ? 3.2 : 2.2, Math.max(0, course.half[i] - 4));
+    const c = jane.c, p = me.c; advance(ai, c); if (race.state !== 'race' && race.state !== 'done') return idle;
+    // She gives you room side by side, and more once you have finished and sit on the line.
+    const i = ai.i, dx = p.x - c.x, dz = p.z - c.z, parked = race.state === 'done', room = rampAhead(i).d < 40 ? 1.4 : Math.min(parked ? 3.2 : 2.2, Math.max(0, course.half[i] - 4)); let side = 0;
     if (Math.hypot(dx, dz) < (parked ? 26 : 9)) side = (dx * course.rx(i) + dz * course.rz(i) > 0 ? -1 : 1) * room; ai.side += (side - ai.side) * Math.min(1, dt * 1.5);
-    // She keeps it close: waits when ahead, digs in when far behind. A tidy lap beats her.
-    const gap = ai.dist - race.dist, r = pilot(c, course, ai, ai.side, 0.94); c.power = 0.98; if (gap < -45) c.power = 1.4; else if (gap < -12) c.power = 1.18; if (gap > 30) r.throttle *= 0.62; else if (gap > 12) r.throttle *= 0.86; if (ai.finish !== null) r.throttle = 0.3; return r;
+    // She waits when she gets ahead and digs in when far behind, so a tidy lap beats her.
+    let throttle = 1; c.thrustScale = 0.97; const gap = ai.dist - race.dist; if (ai.finish !== null) throttle = 0.3; else if (gap > 30) throttle = 0.72; else if (gap > 12) throttle = 0.88; else if (gap < -60) c.thrustScale = 1.3; else if (gap < -25) c.thrustScale = 1.15;
+    return { throttle, steer: follow(c, ai, ai.side, 2.8) };
   }
-  function knocked(v, lines) { if (race.state !== 'race') return; race.hits++; bills.knock(); race.meter = Math.max(0, race.meter - 0.1); haptic(0.3 + v * 0.08, 90); bark(pick(lines)); }
-  const LINES = { buoy: ['Buoys are not bumpers!', 'Bonk!'], gate: ['Through the arch, not into it!'], ramp: ['Hit the ramp head on!'] };
+  function knocked(line) { race.hits++; bills.knock(); me.c.thrustScale = 1 + 0.012 * bills.state.combo; haptic(0.6, 90); if (line) bark(line); }
+  const LINES = { buoy: ['Buoys are not bumpers!', 'Bonk!'], float: ['Sorry, flamingo!', 'Mind the pool toys!'], gate: ['Through the arch, not into it!'], ramp: ['Hit the ramp head on!'] };
   function ride(dt, input) {
-    const c = me.c, j = jane.c, on = race.state === 'race'; Object.assign(drive, { throttle: on ? input.throttle : 0, steer: input.steer, lean: lean.x, pitch: lean.z });
-    if (race.state === 'done') { const p = pilot(c, course, race); drive.steer = p.steer; drive.throttle = now - race.doneAt < 2 ? 0.35 : 0; }
-    else if (O.auto && on) { Object.assign(drive, pilot(c, course, race, O.auto === 'wander' ? 2.6 * Math.sin(now * 0.31) + 1.6 * Math.sin(now * 0.83) : 0)); if (race.meter >= 1) input.boost = true; }
-    else if (on && O.assist > 0 && c.speed > 5) {
-      // A little help near the rocks: toward the line when the bow points at a wall.
-      const s = Math.sin(c.yaw), k = Math.cos(c.yaw), look = 0.75 * c.speed, d = Math.min(course.dist(c.x - s * look, c.z - k * look), course.dist(c.x - s * look * 0.5, c.z - k * look * 0.5)), danger = clamp((3.2 - d) / 3.2, 0, 1); if (danger > 0) drive.steer = clamp(drive.steer + pilot(c, course, race).steer * danger * O.assist, -1, 1);
-    }
-    // Boost: at least a third in the tank; it burns what is there.
-    if (on && input.boost && race.meter >= 0.3 && c.boost <= 0) { c.boost = 0.7 + race.meter * 2.1; race.meter = 0; race.lastBoost = now; sfx.boost(); haptic(0.8, 180); spray.burst(c.x + Math.sin(c.yaw) * 1.6, height(c.x, c.z) + 0.1, c.z + Math.cos(c.yaw) * 1.6, 3, me.ski.light.value.y, c.vx, c.vz); }
-    c.power = 1 + 0.012 * bills.state.combo; c.step(dt, drive, world); j.step(dt, janeRides(dt), world);
-    const b = bump(c, j); if (b > 1.6) { sfx.thud(b, null); haptic(0.5, 70); if (on) bark(pick(['Hey! Watch my paint!', 'Bumper boats? Okay!'])); }
-    const hit = hitLand(c, course); scrape = c.scrape; if (hit > 1.4) { sfx.thud(hit, null); spray.burst(c.hitX, height(c.hitX, c.hitZ) + 0.3, c.hitZ, Math.min(4, hit * 0.5), me.ski.light.value.y); if (hit > 2.4) knocked(hit, course.half[race.i] < 10 ? ['Rocks are hard, huh?', 'That canyon bites!'] : ['Watch the rocks!', 'Careful, that island was there first.']); } hitLand(j, course);
-    hitThings(c, course, height, (kind, v, x, z) => { sfx.bonk(v, kind, null); spray.burst(x, height(x, z) + 0.2, z, Math.min(3, 0.5 + v * 0.3)); if (v > (kind === 'buoy' ? 6 : 3)) knocked(v, LINES[kind] || ['Oops!']); });
-    hitThings(j, course, height, (kind, v, x, z) => { if (v > 2) sfx.bonk(v, kind, at(x, height(x, z), z)); }); moveThings(course, dt);
+    const c = me.c, j = jane.c, on = race.state === 'race'; drive.throttle = on ? input.throttle : 0; drive.steer = input.steer;
+    if (race.state === 'done') { drive.throttle = now - race.doneAt < 2 ? 0.35 : 0; drive.steer = follow(c, race, 0); }
+    else if (O.auto && on) { const w = O.auto === 'wander'; drive.throttle = 1; drive.steer = follow(c, race, w ? 3.6 * (Math.sin(now * 0.31) + 0.6 * Math.sin(now * 0.83 + 1)) : 0, w ? 1.8 : 2.6); if (O.auto === 'sloppy') drive.steer = clamp(drive.steer + Math.sin(now * 1.1) * 0.9, -1, 1); }
+    c.step(dt, drive, world); j.step(dt, janeRides(dt), world);
+    const b = bumpCrafts(c, j); if (b > 2) { sfx.thud(b, null); haptic(0.5, 70); if (on) bark(pick(['Hey! Watch my paint!', 'Bumper boats? Okay!'])); }
+    const hit = course.collide(c, dt); scrape = hit.scrape * (hit.hit > 0 || course.landDist(c.x, c.z) < 1.3 ? 1 : 0);
+    if (hit.hit > 1.6) { sfx.thud(hit.hit, null); spray.burst(c.x, height(c.x, c.z) + 0.3, c.z, Math.min(3, hit.hit * 0.4), me.ski.light.value.y); if (on) knocked(hit.hit > 4.5 ? pick(course.walled[race.i] ? ['Rocks are hard, huh?', 'That canal bites!'] : ['Watch the rocks!', 'Careful, that island was there first.']) : ''); }
+    course.collide(j, dt);
+    // Buoys, pool floats, the gates' floats and the ramps' side tubes.
+    const k = course.bump(c, height(c.x, c.z)); if (k.hit > 1) { sfx.bonk(k.hit, k.kind, null); spray.burst(k.x, height(k.x, k.z) + 0.25, k.z, Math.min(2.2, 0.3 + k.hit * 0.25)); if (on && k.hit > (k.kind === 'buoy' || k.kind === 'float' ? 5 : 3.5)) knocked(pick(LINES[k.kind] || ['Oops!'])); }
+    const q = course.bump(j, height(j.x, j.z)); if (q.hit > 2) sfx.bonk(q.hit, q.kind, at(q.x, height(q.x, q.z), q.z)); course.stepThings(dt);
 
-    // Off a ramp or a wave, and back down.
-    const onRamp = course.rampHeight(c.x, c.z) > -50; if (race.ramp && !onRamp && c.speed > 7) sfx.boing(); race.ramp = onRamp; if (c.airborne) race.air = Math.max(race.air, c.air); slapCool -= dt;
-    for (const q of [c, j]) {
-      const l = Math.max(q.landing, q.slam * 0.45); if (q === c && l > 0.7 && l < 1.8 && slapCool < 0) { sfx.slap(l * 1.6); slapCool = 0.16; haptic(0.12 + l * 0.08, 25); } if (q.landing < 1.8) continue; const w = height(q.x, q.z);
-      sfx.splash(q.landing, q === c ? null : at(q.x, w, q.z)); spray.burst(q.x, w + 0.1, q.z, q.landing * 1.1, 1, q.vx, q.vz); wake.hit(q.x, q.z, 1.1 + q.landing * 0.16, Math.min(1.6, q.landing * 0.28)); if (q === c) haptic(0.2 + q.landing * 0.12, 90);
+    // Off a ramp, and back down: a sheet of spray, a wave that rolls away, and maybe a boost.
+    const onRamp = course.rampHeight(c.x, c.z) > -1e3; if (race.ramp && !onRamp && c.speed > 7) sfx.boing(); race.ramp = onRamp; if (c.airborne) race.air = Math.max(race.air, c.airTime); slapCool -= dt;
+    for (const s of [c, j]) {
+      s.slam = Math.max(s.landing, s.slam * Math.exp(-dt * 9)); if (s === c && s.landing > 0.35 && s.landing < 1.5 && slapCool < 0) { sfx.slap(s.landing); slapCool = 0.18; haptic(0.12 + s.landing * 0.08, 25); } if (s.landing < 1.5) continue; const w = height(s.x, s.z);
+      sfx.splash(s.landing, s === c ? null : at(s.x, w, s.z)); spray.burst(s.x, w + 0.1, s.z, s.landing * 1.1, 1, s.vx, s.vz); wake.hit(s.x, s.z, 1.1 + s.landing * 0.16, Math.min(1.6, s.landing * 0.28)); if (s === j) jane.ski.plunge(s.landing);
+      if (s === c) { haptic(0.2 + s.landing * 0.12, 90); if (race.air > 0.8 && on) { c.boost = Math.max(c.boost, 0.7 + Math.min(1.1, race.air - 0.8)); sfx.boost(); bark(pick(race.air > 1.3 ? ['Whoa! Big air!', 'You can fly?!'] : ['Nice jump!', 'Stuck the landing!'])); } race.air = 0; }
     }
-    if (c.landing > 0) { if (race.air > 0.75 && on) { const v = Math.round(race.air * 40) * 100; cash(v); hud.pop('AIR +' + money(v), COLORS.sky); fill(Math.min(0.4, race.air * 0.28)); bark(pick(race.air > 1.3 ? ['Whoa! Big air!', 'You can fly?!'] : ['Nice jump!', 'Stuck the landing!'])); } race.air = 0; }
     advance(race, c); if (!on) return;
-
-    // Style: close passes, the slalom, her slipstream.
-    const d = course.dist(c.x, c.z); closeCool -= dt; if (d < 1.7 && c.speed > 14 && scrape === 0) race.close += dt; else if (race.close > 0.18 && d > 1.9 && closeCool < 0 && race.hits === race.closeHits) { closeCool = 2.5; race.close = 0; cash(1000); hud.pop('CLOSE! +$1,000', COLORS.pink); fill(0.14); sfx.chime(2); } else if (d > 1.9) { race.close = 0; race.closeHits = race.hits; }
-    const q = course.slalom[race.sl]; if (q) { let g = race.i - q.i; if (g > course.n / 2) g -= course.n; if (g < -course.n / 2) g += course.n; if (g >= 0 && g < 40) { const lat = (q.hx - course.x[q.i]) * course.rx(q.i) + (q.hz - course.z[q.i]) * course.rz(q.i); if ((race.lat - lat) * q.side > 0.6) { race.slalom++; sfx.chime(race.slalom); fill(0.1); cash(500 * race.slalom); hud.pop(`SLALOM +${money(500 * race.slalom)}`, COLORS.mint); if (race.slalom === course.slalom.length) { say('SLALOM QUEEN', '+$10,000', COLORS.mint, 1.6); cash(10000); bark('Every single one! Show-off!', true); } } else race.slalom = 0; race.sl++; } }
-    const jx = j.x - c.x, jz = j.z - c.z, jd = Math.hypot(jx, jz), ahead = (-Math.sin(c.yaw) * jx - Math.cos(c.yaw) * jz) / Math.max(jd, 0.1); if (jd > 3 && jd < 16 && ahead > 0.96 && c.speed > 12) { race.draft += dt; fill(dt * 0.10); c.vx += -Math.sin(c.yaw) * 1.1 * dt; c.vz += -Math.cos(c.yaw) * 1.1 * dt; if (race.draft > 0.8 && race.draft - dt <= 0.8) { hud.pop('SLIPSTREAM', COLORS.sky); } } else race.draft = 0;
-    const g = course.gates[race.gate]; if (g && race.dist >= g.d) { if (Math.abs(race.lat) < g.half + 1.5) sfx.gate(); race.gate++; }
-    // Stuck, lost or facing the wrong way.
-    race.stuck = drive.throttle > 0.5 && c.speed < 1.3 ? race.stuck + dt : 0; const off = Math.hypot(c.x - course.x[race.i], c.z - course.z[race.i]); race.lost = off > 60 ? race.lost + dt : 0; const along = -Math.sin(c.yaw) * course.tx[race.i] - Math.cos(c.yaw) * course.tz[race.i]; race.wrong = along < -0.35 && c.speed > 3 ? race.wrong + dt : 0; if (race.stuck > 3 || race.lost > 5) respawn();
+    const g = course.gates[race.gate]; if (g && race.dist >= g.idx * course.step) { if (Math.abs(race.lat) < g.half + 1.5) sfx.gate(); race.gate++; }
+    // Stuck on a rock, lost at sea or facing the wrong way.
+    race.stuck = drive.throttle > 0.5 && c.speed < 1.3 ? race.stuck + dt : 0; race.lost = race.off > 80 ? race.lost + dt : 0; const along = -Math.sin(c.yaw) * course.tx[race.i] - Math.cos(c.yaw) * course.tz[race.i]; race.wrong = along < -0.35 && c.speed > 4 ? race.wrong + dt : 0; if (race.stuck > 3.5 || race.lost > 5) respawn();
   }
-  function respawn() { const i = race.i, l = course.lat[i]; me.c.reset(course.x[i] + course.rx(i) * l, course.z[i] + course.rz(i) * l, Math.atan2(-course.tx[i], -course.tz[i]), 0); race.stuck = race.lost = 0; fade = 1; fadeTo = 0; bark('Back on the line. Go go go!', true); }
+  function respawn() { const i = race.i, l = course.lineLat[i], c = me.c; c.reset(course.x[i] + course.rx(i) * l, course.z[i] + course.rz(i) * l, Math.atan2(-course.tx[i], -course.tz[i])); c.y = height(c.x, c.z) - 0.2; c.thrustScale = 1 + 0.012 * bills.state.combo; c.slam = 0; race.stuck = race.lost = 0; fade = 1; fadeTo = 0; bark('Back on the line. Go go go!', true); }
 
   // ---------- drawing ----------
   const crafts = [me.c, jane.c];
   function place(dt, step = true) {
     const c = me.c; water.t = now; env.u.time.value = now; me.ski.place(c, water, dt, 0.35); jane.ski.place(jane.c, water, dt);
-    if (step) viewY += c.vy * 0.9 * dt * O.heave; viewY += (-0.27 + (c.y + 0.27) * O.heave - viewY) * (step ? Math.min(1, dt * 12) : 1); holder.position.set(c.x, viewY, c.z); holder.rotation.y = c.yaw; holder.updateMatrixWorld(true);
+    // The view follows the hull's height, jumps included, without its jitter.
+    viewY += (REST + (c.y - REST) * O.heave - viewY) * (step ? Math.min(1, dt * 14) : 1); holder.position.set(c.x, viewY, c.z); holder.rotation.y = c.yaw; holder.updateMatrixWorld(true);
     eye.set(0, eyeY, 0).applyMatrix4(holder.matrixWorld); if (active) ctx.camera.getWorldDirection(dir); else dir.set(-Math.sin(c.yaw), 0, -Math.cos(c.yaw)); const l = Math.hypot(dir.x, dir.z) || 1; dir.x /= l; dir.z /= l; if (f0.xr && l < 0.3) dir.set(-Math.sin(c.yaw), 0, -Math.cos(c.yaw));
-    env.dome.position.copy(eye); land.update(eye); plants.update(eye); water.update(now, eye); props.update(now, eye, dir, water); if (janeSplat) { janeSplat.show(Math.hypot(jane.c.x - eye.x, jane.c.z - eye.z) < 170); janeSplat.update(); }
+    env.dome.position.copy(eye); land.update(eye); plants.update(eye); water.update(eye, crafts); props.update(now, step ? dt : 0, eye, dir, water); if (janeSplat) { janeSplat.show(Math.hypot(jane.c.x - eye.x, jane.c.z - eye.z) < 170); }
     if (step) { wake.update(dt, eye, crafts); spray.craft('p', dt, c, water, me.ski.light.value.y); spray.craft('j', dt, jane.c, water, jane.ski.light.value.y, 0.7); spray.update(dt, now); }
   }
   // Hands: tracked ones slide onto the grip they hold; with controllers or on a screen, fists on both grips.
@@ -181,19 +182,19 @@ export function createJetski(ctx) {
     ride(dt, input); if (race.state === 'race') standings();
     free.length = 0; for (const p of input.freeHands) free.push(p); bills.update(dt, now, c, race.dist, race.state === 'race', free);
     place(dt); drawHands(dt, input); sound(dt);
-    const T = total(); hud.dash({ money: T, combo: bills.state.combo, meter: c.boost > 0 ? c.boost / 2.8 : race.meter, kmh: Math.round(c.speed * 3.6), boost: c.boost > 0, rank: race.state === 'race' ? race.rank : race.state === 'done' ? (race.result.won ? 1 : 2) : 0, time: clock(race.finish ?? race.clock), lap: race.dist / course.length, janeLap: ai.dist / course.length, fps: params.has('fps') ? Math.round(fps) : 0 }, now);
-    fps += (1 / dt - fps) * 0.05; hud.vignette(Math.min(1, Math.abs(c.wy) / 1.1) * 0.55, O.vignette && f0.xr); fade += clamp(fadeTo - fade, -dt * 2.4, dt * 2.4); hud.fade(fade); hud.update(dt, now); missCool -= dt;
+    const T = total(); hud.dash({ money: T, combo: bills.state.combo, kmh: Math.round(c.speed * 3.6), boost: c.boost > 0, rank: race.state === 'race' ? race.rank : race.state === 'done' ? (race.result.won ? 1 : 2) : 0, time: clock(race.finish ?? race.clock), lap: race.dist / course.length, janeLap: ai.dist / course.length, fps: params.has('fps') ? Math.round(fps) : 0 }, now);
+    fps += (1 / dt - fps) * 0.05; hud.vignette(Math.min(1, Math.abs(c.yawRate) / 0.9) * 0.6, O.vignette && f0.xr); fade += clamp(fadeTo - fade, -dt * 2.4, dt * 2.4); hud.fade(fade); hud.update(dt, now); missCool -= dt;
   }
   let fps = 72;
   function flow(dt, input) {
     const xr = f0.xr, hand = input.handsSeen > 0;
     if (race.state === 'ready') {
-      hud.gripHint(xr && !input.riding); if (now > race.msg) { if (hand) hud.panel('GRAB THE BAR', 'Sit down and make a fist on a grip. The right hand is the throttle.', { size: 120 }); else if (xr) hud.panel('GRAB THE BAR', 'Right trigger: throttle. Turn your hands to steer. Left trigger: boost.', { size: 120 }); else hud.panel('PRESS SPACE', 'W or ↑ go · A D or ← → steer · Shift boost', { size: 120 }); }
+      hud.gripHint(xr && !input.riding); if (now > race.msg) { if (hand) hud.panel('GRAB THE BAR', 'Sit down and make a fist on a grip. The right hand is the throttle.', { size: 120 }); else if (xr) hud.panel('GRAB THE BAR', 'Right trigger: throttle. Turn your hands to steer.', { size: 120 }); else hud.panel('PRESS SPACE', 'W or ↑ go · A / D or ← → steer', { size: 120 }); }
       if (!race.greeted && now - race.readyAt > 1.2) { race.greeted = true; bark('Follow the gulls and grab the cash!', true); }
       if ((input.engaged || O.auto) && calibrated && now - race.readyAt > 0.6) { race.state = 'count'; race.count = 3; race.beep = 4; hud.gripHint(false); if (O.music) sfx.restartMusic(); }
     } else if (race.state === 'count') {
       race.count -= dt; const n = Math.ceil(race.count); if (n < race.beep) { race.beep = n; sfx.beep(n <= 0); haptic(0.3, 40); }
-      if (race.count <= 0) { race.state = 'race'; race.clock = 0; say('GO!', '', COLORS.pink, 0.9); } else hud.panel(String(n), n === 3 ? (hand ? 'Right fist is the throttle' : 'Ride through the bills') : n === 2 ? (hand ? 'Turn a fist to steer, one hand is enough' : 'Lean into the turns') : 'Catch $100,000!');
+      if (race.count <= 0) { race.state = 'race'; race.clock = 0; say('GO!', '', COLORS.pink, 0.9); } else hud.panel(String(n), n === 3 ? (hand ? 'Right fist is the throttle' : 'Ride through the bills') : n === 2 ? (hand ? 'Turn a fist to steer, one hand is enough' : 'Follow the gulls') : 'Catch $100,000!');
     } else if (race.state === 'race') { race.clock += dt; race.noGas = xr && input.throttle < 0.05 && me.c.speed < 5 ? race.noGas + dt : 0; }
     // Back: on the right in the headset, away from the grips; on the bar on a screen.
     const riding = race.state !== 'done' && race.state !== 'off'; if (xr !== backAside) { backAside = xr; if (xr) { holder.add(hud.back.root); holder.updateMatrixWorld(true); hud.back.place(holder.localToWorld(_a.set(0, eyeY, 0)), _b.set(0, 0, -1).transformDirection(holder.matrixWorld), { angle: O.back }); } else hud.backOnBar(me.ski); }
@@ -208,8 +209,8 @@ export function createJetski(ctx) {
   function standings() {
     if (ai.finish === null && ai.dist >= course.length) { ai.finish = race.clock; bark('Finished! Come on, slowpoke!', true); }
     const rank = race.dist >= ai.dist ? 1 : 2; if (rank !== race.rank && race.clock > 3) bark(pick(rank === 1 ? ['Hey! Where did you learn that?', 'Oh no you don\'t!'] : ['See you at the finish!', 'Catch me if you can!'])); race.rank = rank;
-    if (!race.cave && course.roof[(race.i + 20) % course.n] && race.i > 1300) { race.cave = true; bark('Lights on. Hear that echo?', true); }
-    if (race.wrong > 2) { hud.panel('WRONG WAY', 'Turn around', { color: COLORS.pink, size: 130 }); race.msg = now + 0.3; } else if (race.noGas > 1.5 && now > race.msg) { hud.panel('RIGHT HAND', controls.input.device === 'controller' ? 'Squeeze the right trigger to go' : 'Close your right fist on the grip to go', { color: COLORS.yellow, size: 120 }); race.msg = now + 0.3; } else if (now > race.msg) hud.panel('');
+    if (!race.last && race.dist > course.data.cpIdx[22] * course.step) { race.last = true; bark('Last canal! Stay in the flow!', true); }
+    if (race.wrong > 2.5) { hud.panel('WRONG WAY', 'Turn around', { color: COLORS.pink, size: 130 }); race.msg = now + 0.3; } else if (race.noGas > 1.5 && now > race.msg) { hud.panel('RIGHT HAND', controls.input.device === 'controller' ? 'Squeeze the right trigger to go' : 'Close your right fist on the grip to go', { color: COLORS.yellow, size: 120 }); race.msg = now + 0.3; } else if (now > race.msg) hud.panel('');
     if (race.dist < course.length) return;
     race.finish = race.clock; race.state = 'done'; race.doneAt = now; const won = ai.finish === null, T = total(), key = 'crispyj-jetski-best', best = +(localStorage.getItem(key) || 0), record = !best || race.finish < best; try { if (record) localStorage.setItem(key, race.finish.toFixed(2)); } catch { /* private window */ }
     sfx.fanfare(won); say(won ? 'YOU WIN!' : 'JANE WINS!', record && best ? 'New best time!' : '', won ? COLORS.yellow : COLORS.pink, 1.6);
@@ -224,7 +225,7 @@ export function createJetski(ctx) {
     if (!engineP) return; const c = me.c, j = jane.c, i = race.i, dx = j.x - c.x, dz = j.z - c.z, d = Math.max(1, Math.hypot(dx, dz)), vr = ((j.vx - c.vx) * dx + (j.vz - c.vz) * dz) / d, ct = ctx.listener.context.currentTime;
     engineP.set(c.rpm, c.speed, c.wet, c.airborne, 1, Math.min(1, c.boost * 2), c.throttle); engineJ.set(j.rpm, j.speed, j.wet, j.airborne, clamp(1 - vr * 2 / 343, 0.8, 1.2), 0, j.throttle);
     panJ.positionX.setTargetAtTime(j.x, ct, 0.03); panJ.positionY.setTargetAtTime(j.y + 0.6, ct, 0.03); panJ.positionZ.setTargetAtTime(j.z, ct, 0.03);
-    roofK += ((course.roof[i] ? 1 : 0) - roofK) * Math.min(1, dt * 3); const narrow = clamp((13 - course.half[i]) / 6, 0, 1), open = me.ski.light.value.x; sfx.setSpace(Math.max(roofK, narrow * 0.55 * (1.15 - open * 0.5)), Math.max(1.5, course.half[i] - Math.abs(race.lat))); sfx.setPlace(roofK, clamp(open, 0, 1)); sfx.setRace(c.speed, c.airborne, scrape);
+    const space = course.enclosure(i); roofK += ((course.roof[i] ? 1 : 0) - roofK) * Math.min(1, dt * 3); sfx.setSpace(space, Math.max(1.5, course.half[i] - Math.abs(race.lat))); sfx.setPlace(roofK * 0.6, clamp(1 - space * 0.7, 0, 1)); sfx.setRace(c.speed, c.airborne, scrape);
     if ((gullAt -= dt) < 0) { gullAt = 4 + Math.random() * 7; const all = [...bills.flock, ...bills.wild].filter((g) => Math.hypot(g.x - c.x, g.z - c.z) < 120); if (all.length) call(pick(all)); }
   }
   function startAudio() {
@@ -245,6 +246,6 @@ export function createJetski(ctx) {
     if (rig.parent === holder) (keep.parent || scene).add(rig); rig.position.set(0, 0, 0); rig.rotation.set(0, 0, 0); camera.near = keep.near; camera.far = keep.far; camera.fov = keep.fov; camera.position.copy(keep.p); camera.quaternion.copy(keep.q); camera.updateProjectionMatrix(); const t = ctx.listener.context.currentTime; for (const e of [engineP, engineJ]) e?.out.gain.setTargetAtTime(0, t, 0.1);
   }
   function dispose() { stop(); sfx?.stop?.(); scene.traverse((o) => { o.geometry?.dispose?.(); const m = o.material; if (m) (Array.isArray(m) ? m : [m]).forEach((x) => x.dispose?.()); }); janeSplat?.splats.dispose?.(); }
-  const api = { ready, scene, start, update, stop, dispose, summary, recenter() { calibrated = false; }, get active() { return active; }, debug: { O, race, ai, me, jane, holder, TOP, respawn, choose, get env() { return env; }, get course() { return course; }, get water() { return water; }, get wake() { return wake; }, get bills() { return bills; }, get props() { return props; }, get spray() { return spray; }, get hud() { return hud; }, get hands() { return hands; }, get janeSplat() { return janeSplat; }, get controls() { return controls; }, get sfx() { return sfx; }, get land() { return land; }, get plants() { return plants; }, get now() { return now; } } };
+  const api = { ready, scene, start, update, stop, dispose, summary, recenter() { calibrated = false; }, get active() { return active; }, debug: { O, race, ai, me, jane, holder, respawn, choose, get env() { return env; }, get course() { return course; }, get water() { return water; }, get wake() { return wake; }, get bills() { return bills; }, get props() { return props; }, get spray() { return spray; }, get hud() { return hud; }, get hands() { return hands; }, get janeSplat() { return janeSplat; }, get controls() { return controls; }, get sfx() { return sfx; }, get land() { return land; }, get plants() { return plants; }, get now() { return now; } } };
   return api;
 }
