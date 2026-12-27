@@ -16,6 +16,7 @@
 //   two eyes, and also what is hidden or out of view (prepareAhead below);
 // - draw(scene, camera), what the shell shows a frame with: three's render, or
 //   with ?direct=1 straight into the headset's layer (direct.js);
+// - one final picture pass for each tone mapping, kept (keepOutputPasses);
 // - shims for depth sensing, which three r187's WebGPU XR doesn't have.
 import * as THREE from 'three/webgpu';
 import { createRenderer } from '@sparkjsdev/radix';
@@ -69,10 +70,40 @@ export async function createShellRenderer({ params, fb = 0.8, ffr = 1, antialias
   if (pick.xrModes.length) withHeadset.add(renderer);
   const direct = straight ? createDirect(renderer, { headset: withHeadset.has(renderer) }) : null;
   prepareAhead(renderer, direct);
+  keepOutputPasses(renderer);
   renderer.xr.getDepthSensingMesh ??= () => null;
   renderer.xr.hasDepthSensing ??= () => false;
   const draw = direct ? direct.draw : (scene, camera) => renderer.render(scene, camera);
   return { renderer, pick, isWebGPU, draw };
+}
+
+// three r187 copies its own buffer to the screen or headset with one quad per
+// buffer, and when the tone mapping changes it rebuilds that quad's shader and
+// deletes the old one. The surf is tone mapped (ACES) and Jane's world isn't,
+// so every switch between them made a new program on its first frame (found
+// on WebGL2, Dec 27). Here each tone mapping (and colour space, and in or out
+// of a session: three's own key) keeps a quad of its own, made once.
+function keepOutputPasses(renderer) {
+  if (typeof renderer._renderOutput !== 'function' || !renderer._nodes?.getOutputCacheKey || !renderer._renderOutputLayers) return;
+  const quads = new WeakMap(); // buffer -> Map(three's output key -> quad)
+  renderer._renderOutput = function (target) {
+    const key = this._nodes.getOutputCacheKey();
+    let byKey = quads.get(target);
+    if (!byKey) quads.set(target, (byKey = new Map()));
+    let quad = byKey.get(key);
+    if (!quad) {
+      quad = new THREE.QuadMesh(new THREE.NodeMaterial());
+      quad.name = 'Output Color Transform';
+      quad.material.name = 'outputColorTransform';
+      quad.material.fragmentNode = this._nodes.getOutputNode(target.texture);
+      byKey.set(key, quad);
+    }
+    // As three does: a clear here would clear its buffer, not the screen.
+    const { autoClear } = this, xr = this.xr.enabled;
+    this.autoClear = false;
+    this.xr.enabled = false;
+    try { this._renderOutputLayers(quad, target); } finally { this.autoClear = autoClear; this.xr.enabled = xr; }
+  };
 }
 
 // Makes renderer.compileAsync(object, camera, scene) prepare all that the
