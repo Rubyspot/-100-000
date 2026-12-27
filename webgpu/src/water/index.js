@@ -27,6 +27,17 @@
 // A game adds its own: extraHeight (a TSL node and its JS twin, e.g. the surf
 // game's breaking wave), extraColor, a calm map (the swell dies down in
 // canals and near the shore) and a wake texture.
+//
+// Two looks (option `look`, or ?waterlook= on the page to try one):
+// - 'clear': clear tropical water, turquoise over sand, the seabed showing
+//   far down.
+// - 'jetski': the sea of the submitted jetski game (jetski/ocean.js), which
+//   Ilia asked for in both games on Dec 27. Water that takes the red and then
+//   the green out of the light within a few metres, so it reads deep blue; a
+//   deep body colour in the faces turned toward you and the sky in the faces
+//   turned away, kept darker than the sky far off; teal light through the
+//   crests between you and the sun; a road of sun glitter; and a broad chop
+//   that keeps the far water from going flat.
 import * as THREE from 'three/webgpu';
 import {
   Fn, abs, cameraPosition, clamp, cos, cross, cubeTexture, dot, equirectUV, exp, float, frontFacing, fwidth, length,
@@ -252,6 +263,15 @@ function cpuSampler(tex, rect) {
 }
 
 const color = (c, fallback) => new THREE.Color(c ?? fallback);
+const linear = (r, g, b) => new THREE.Color().setRGB(r, g, b, THREE.LinearSRGBColorSpace);
+
+// What each look starts from; colors given to createWater win.
+export const LOOKS = {
+  clear: { deep: 0x03304a, shallow: 0x2fe0cf, absorb: [0.42, 0.065, 0.035], sss: 0.6 },
+  // jetski/ocean.js: its deep colour and absorption as they were; shallow is
+  // only used from under the surface here.
+  jetski: { deep: linear(0.004, 0.058, 0.130), shallow: linear(0.02, 0.2, 0.42), glow: linear(0.022, 0.52, 0.40), absorb: [1.1, 0.3, 0.17], sss: 0.5 },
+};
 
 export function createWater({
   renderer = null,
@@ -263,7 +283,8 @@ export function createWater({
   wake = null,          // { texture: Texture (R foam 0..1, G height in m), rect, js?: (x, z) => metres }
   sun = {},             // { direction: Vector3 (towards the sun), color, intensity }
   sky = {},             // { envMap: equirect Texture or CubeTexture, color, fogColor, fogDensity }
-  colors = {},          // { deep, shallow, foam }
+  colors = {},          // { deep, shallow, foam, glow }
+  look = 'clear',       // 'clear' | 'jetski' (see above)
   extraHeight = null,   // { node: (xz: vec2 node, time) => float node, js: (x, z, t) => metres }
   extraColor = null,    // (inputs) => vec3 node added to the colour
   extent = 2500,        // disc radius (m); keep the camera's far plane past it
@@ -274,6 +295,13 @@ export function createWater({
   const SNAP = 0.5;
   if (extraHeight && (!extraHeight.node || !extraHeight.js)) warnOnce('extraHeight needs both node and js, or the CPU and GPU disagree');
 
+  // A page can try another look: ?waterlook=jetski.
+  const asked = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('waterlook') : null;
+  if (asked && LOOKS[asked]) look = asked;
+  if (!LOOKS[look]) { warnOnce(`no water look '${look}'`); look = 'clear'; }
+  const L = LOOKS[look];
+  const JETSKI = look === 'jetski';
+
   // ---------- uniforms ----------
   const uTime = uniform(0);
   const uSunDir = uniform((sun.direction ?? new THREE.Vector3(0.45, 0.75, -0.5)).clone().normalize());
@@ -281,13 +309,14 @@ export function createWater({
   const uSkyColor = uniform(color(sky.color, 0x86b8ee));
   const uFogColor = uniform(color(sky.fogColor, 0xc4dcf2));
   const uFogDensity = uniform(sky.fogDensity ?? 0.0011);
-  const uDeep = uniform(color(colors.deep, 0x03304a));       // what deep water scatters back
-  const uShallow = uniform(color(colors.shallow, 0x2fe0cf)); // the turquoise of clear shallows
+  const uDeep = uniform(color(colors.deep, L.deep));         // what deep water scatters back
+  const uShallow = uniform(color(colors.shallow, L.shallow)); // the turquoise of clear shallows
   const uFoamColor = uniform(color(colors.foam, 0xf6fafb));
-  const uAbsorb = uniform(new THREE.Vector3(0.42, 0.065, 0.035)); // per metre: red goes first
+  const uGlow = uniform(color(colors.glow, L.glow ?? uShallow.value)); // light through the crests ('jetski')
+  const uAbsorb = uniform(new THREE.Vector3(...L.absorb)); // per metre: red goes first
   const uDetail = uniform(1);       // ripple strength
   const uCrest = uniform(0.55);     // crest foam where the surface squeezes below this (1 = flat)
-  const uSss = uniform(0.6);        // sunlight through the tops of waves
+  const uSss = uniform(L.sss);      // sunlight through the tops of waves
   const uAmpSum = uniform(1);       // sum of amplitudes, for the wave-top light
   const uLevel = uniform(level);
 
@@ -473,18 +502,37 @@ export function createWater({
     const s2 = P.xz.mul(0.34).add(vec2(uTime.mul(-0.013), uTime.mul(0.027)));
     const d1 = texture(detailTex, s1).xyz.mul(2).sub(1);
     const d2 = texture(detailTex, s2).xyz.mul(2).sub(1);
-    const tilt = d1.xy.add(d2.xy.mul(0.7)).mul(ripple).mul(0.55);
+    let tilt = d1.xy.add(d2.xy.mul(0.7)).mul(ripple).mul(0.55);
+    // 'jetski': a broad chop on top that isn't faded, so far water keeps a
+    // texture and the sun lays a road of glitter on it.
+    const far = smoothstep(40, 600, dist);
+    if (JETSKI) {
+      const d3 = texture(detailTex, P.xz.div(67).add(vec2(uTime.mul(0.006), uTime.mul(-0.010)))).xyz.mul(2).sub(1);
+      tilt = tilt.add(d3.xy.mul(uDetail).mul(0.2));
+    }
     const nUp = normalize(vec3(nSwell.x.add(tilt.x), nSwell.y, nSwell.z.add(tilt.y)));
     const N = select(under, nUp.negate(), nUp);
     const cosV = clamp(dot(N, V), 0, 1);
-    const fresnel = float(0.02).add(float(0.98).mul(pow(float(1).sub(cosV), 5)));
+    // 'jetski': far off the ripples face the eye a little on average, so the
+    // sea mirrors the sky above the horizon and stays darker than the sky.
+    const cosF = JETSKI ? max(cosV, mix(0.05, 0.13, far)) : cosV;
+    const fresnel = float(0.02).add(float(0.98).mul(pow(float(1).sub(cosF), 5)));
 
     // Sky and sun in the surface; far water reflects a blurrier sky.
     const R = reflect(V.negate(), N);
     const lod = mix(0.6, 4.5, smoothstep(15, 1400, dist));
-    const reflected = skyAt(vec3(R.x, abs(R.y), R.z), lod);
-    const sunDot = max(dot(R, uSunDir), 0);
-    const spec = uSunColor.mul(pow(sunDot, 1200).mul(9).add(pow(sunDot, 110).mul(0.22)).add(pow(sunDot, 12).mul(0.02)));
+    const reflected = JETSKI
+      ? skyAt(normalize(vec3(R.x, abs(R.y).add(0.03).add(far.mul(0.09)), R.z)), lod).mul(0.9)
+      : skyAt(vec3(R.x, abs(R.y), R.z), lod);
+    let spec;
+    if (JETSKI) {
+      // Sun glitter: sharp sparks near you, a broad road of them far off.
+      const nh = max(dot(N, normalize(V.add(uSunDir))), 0);
+      spec = uSunColor.mul(pow(nh, mix(1400, 520, far)).mul(mix(28, 16, far)).add(pow(nh, mix(160, 90, far)).mul(1.0))).mul(0.34);
+    } else {
+      const sunDot = max(dot(R, uSunDir), 0);
+      spec = uSunColor.mul(pow(sunDot, 1200).mul(9).add(pow(sunDot, 110).mul(0.22)).add(pow(sunDot, 12).mul(0.02)));
+    }
 
     // The seabed through the water: follow the refracted ray down to the
     // seabed under the entry point, then once more under where that lands.
@@ -510,15 +558,27 @@ export function createWater({
     const caust = caustics(hit.xz, uTime).mul(exp(bedDepth.mul(-0.13))).mul(smoothstep(0.03, 0.7, bedDepth)).mul(float(1).sub(smoothstep(0.12, 0.5, foot)));
     const bedLit = bedColor.mul(sunIn.mul(float(1).add(caust.mul(2.2))).add(ambient));
     const trans = exp(uAbsorb.mul(path.add(bedDepth.mul(0.6))).negate());
-    const scatter = mix(uShallow, uDeep, clamp(path.div(16), 0, 1)).mul(sunIn.mul(0.5).add(ambient.mul(0.9)));
-    const refracted = bedLit.mul(trans).add(scatter.mul(float(1).sub(trans.y)));
+    let refracted;
+    if (JETSKI) {
+      // Each colour fades on its own; what is left where it is deep is the
+      // sea's own blue, lit mostly by the sky.
+      const lit = ambient.mul(2.5).add(sunIn.mul(0.55));
+      refracted = bedLit.mul(trans).add(uDeep.mul(lit).mul(vec3(1).sub(trans)));
+    } else {
+      const scatter = mix(uShallow, uDeep, clamp(path.div(16), 0, 1)).mul(sunIn.mul(0.5).add(ambient.mul(0.9)));
+      refracted = bedLit.mul(trans).add(scatter.mul(float(1).sub(trans.y)));
+    }
 
     // Sunlight through the tops of waves, seen against the sun.
     const towardSun = normalize(vec3(uSunDir.x, 0, uSunDir.z).add(vec3(0, 1e-4, 0)));
     const look = normalize(vec3(V.x.negate(), 0, V.z.negate()).add(vec3(0, 1e-4, 0)));
     const crestH = clamp(P.y.sub(uLevel).div(uAmpSum), 0, 1);
-    const glow = uShallow.mul(uSunColor).mul(uSss).mul(0.12)
-      .mul(pow(max(dot(look, towardSun), 0), 4)).mul(float(1).sub(abs(V.y))).mul(crestH.mul(crestH));
+    const glow = JETSKI
+      // jetski/ocean.js: teal through every crest, most in front of the sun.
+      ? uGlow.mul(uSunColor).mul(uSss).mul(0.17)
+        .mul(pow(max(dot(look, towardSun), 0), 3).mul(0.9).add(0.12)).mul(clamp(crestH.mul(1.8).add(0.15), 0, 1))
+      : uShallow.mul(uSunColor).mul(uSss).mul(0.12)
+        .mul(pow(max(dot(look, towardSun), 0), 4)).mul(float(1).sub(abs(V.y))).mul(crestH.mul(crestH));
 
     let col = mix(refracted.add(glow), reflected, fresnel).add(spec.mul(select(under, float(0), float(1))));
 
@@ -676,7 +736,7 @@ export function createWater({
     get waves() { return cur.map((w) => ({ ...w })); },
     uniforms: {
       time: uTime, sunDirection: uSunDir, sunColor: uSunColor, skyColor: uSkyColor, fogColor: uFogColor, fogDensity: uFogDensity,
-      deep: uDeep, shallow: uShallow, foam: uFoamColor, absorb: uAbsorb, detail: uDetail, crestFoam: uCrest, sss: uSss,
+      deep: uDeep, shallow: uShallow, foam: uFoamColor, glow: uGlow, absorb: uAbsorb, detail: uDetail, crestFoam: uCrest, sss: uSss,
       seabedRange: uBedRange, level: uLevel,
     },
     nodes: {
@@ -684,6 +744,7 @@ export function createWater({
       caustics: (positionWorld) => caustics(positionWorld.xz, uTime),
     },
     stats: { vertices: geometry.attributes.position.count, triangles: geometry.index.count / 3, waves: MAX },
+    look,
     dispose() {
       geometry.dispose();
       material.dispose();
