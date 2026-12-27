@@ -397,6 +397,69 @@ STAND = 36
 rerest({'root': Rx(STAND), 'clav_L': Rx(-STAND * 0.92), 'clav_R': Rx(-STAND * 0.92),
         'neck': Rx(-STAND * 0.45), 'neck2': Rx(-STAND * 0.3), 'neck3': Rx(-STAND * 0.25), 'tail': Rx(-24)})
 
+def flatten_gape():
+    """The lower jaw's feathered flange flares out sideways under the gape
+    like a moustache. Squeeze the side of the face there toward the
+    midline with a map that is monotonic in |x| for each (y, z) and fades
+    out over 2-3 cm, so the flange tucks in against the cheek and no
+    surfaces cross. Applies to every vertex, whatever bone moves it."""
+    ob = OBJS['GullBody']
+    K = float(os.environ.get('GAPEK', 0.85))     # how much of the excess goes
+    T = 0.011                                     # beak-root half-width kept
+    c = np.array([0.104, 0.190])                  # gl (y, z) of the gape corner
+    sg = np.array([0.013, 0.020])
+    n = 0
+    for v in ob.data.vertices:
+        p = C.T @ np.array(v.co)
+        ax = abs(p[0])
+        if ax <= T:
+            continue
+        d = (np.array([p[1], p[2]]) - c) / sg
+        w = np.exp(-0.5 * float(d @ d))
+        if w < 0.01:
+            continue
+        nx = T + (ax - T) * (1 - K * w)
+        p[0] = np.sign(p[0]) * nx
+        v.co = C @ p
+        n += 1
+    ob.data.update()
+    print('gape verts', n)
+
+
+def enlarge_eyes():
+    """The eyeballs sit a little deep and low in the sockets: scale each up
+    about its centre and nudge it outward so a thin even ring shows."""
+    ob = OBJS['GullEyes']
+    S = float(os.environ.get('EYES', 1.08))
+    out = float(os.environ.get('EYEOUT', 0.0006))
+    up = float(os.environ.get('EYEUP', 0.0004))
+    P = np.array([C.T @ np.array(v.co) for v in ob.data.vertices])
+    for sgn in (1, -1):
+        m = np.sign(P[:, 0]) == sgn
+        ctr = P[m].mean(axis=0)
+        axis = np.array([sgn * 0.92, 0.08, 0.38]); axis /= np.linalg.norm(axis)
+        P[m] = ctr + (P[m] - ctr) * S + axis * out + np.array([0, up, 0])
+    for v, p in zip(ob.data.vertices, P):
+        v.co = C @ p
+    ob.data.update()
+
+
+
+flatten_gape()
+enlarge_eyes()
+if os.environ.get('GAPEDBG'):
+    ob = OBJS['GullBody']; names = {g.index: g.name for g in ob.vertex_groups}
+    import collections
+    hist = collections.Counter()
+    for v in ob.data.vertices:
+        p = C.T @ np.array(v.co)
+        if 0.09 < p[1] < 0.12 and 0.17 < p[2] < 0.215 and abs(p[0]) > 0.012:
+            gs = tuple(sorted((names[g.group], round(g.weight, 1)) for g in v.groups if g.weight > 0.05))
+            hist[(round(p[2], 2), round(abs(p[0]), 3) // 0.004 * 0.004, gs)] += 1
+    for k, c in sorted(hist.items())[:60]:
+        print('G', k, c)
+    sys.exit(0)
+
 AX.update({
     'upperarm_L': unit(HEADPOS['forearm_L'] - HEADPOS['upperarm_L']),
     'forearm_L': unit(HEADPOS['hand_L'] - HEADPOS['forearm_L']),
