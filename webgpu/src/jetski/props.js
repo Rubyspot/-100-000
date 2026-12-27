@@ -44,7 +44,7 @@ export async function createProps({ env, course, data, land, font }) {
     if (geos.length) parts[o.name] = mergeGeometries(geos);
   }
   { // The first race's buoy: a round float in its colour, with a white band and a loop on top.
-    const ball = new THREE.SphereGeometry(0.55, 24, 16), loop = new THREE.TorusGeometry(0.10, 0.028, 8, 16).translate(0, 0.60, 0); ball.translate(0, 0.12, 0);
+    const ball = new THREE.SphereGeometry(0.55, 20, 12), loop = new THREE.TorusGeometry(0.10, 0.028, 5, 10).translate(0, 0.60, 0); ball.translate(0, 0.12, 0);
     parts.buoy = mergeGeometries([ball, loop].map((g, k) => { const p = g.attributes.position, c = new Float32Array(p.count * 4); for (let i = 0; i < p.count; i++) { const band = k || Math.abs(p.getY(i) - 0.2) < 0.045; c.set([band ? 0 : 1, 0.92, 0.92, 1], i * 4); } g.setAttribute('color', new THREE.BufferAttribute(c, 4)); g.setAttribute('kind', new THREE.BufferAttribute(new Float32Array(p.count).fill(3), 1)); return g; }));
   }
   const group = new THREE.Group(), batches = {};
@@ -58,8 +58,8 @@ export async function createProps({ env, course, data, land, font }) {
   group.add(sign);
 
   // Ramps and pool floats: the first race's own shapes (tools/world_bake.cjs).
-  const ramps = course.ramps.map((r) => { const m = new THREE.Mesh(land.shapes.ramp, land.paint); m.position.copy(r.start); m.rotation.y = r.yaw; group.add(m); return { r, m }; });
-  const floats = course.things.filter((o) => o.kind === 'float').map((o) => { const m = new THREE.Mesh(land.shapes['float' + o.shape], land.paint); m.position.set(o.x, 0, o.z); m.rotation.y = o.yaw; group.add(m); return { o, m }; });
+  const ramps = course.ramps.map((r) => { const m = new THREE.Mesh(land.shapes.ramp.near, land.paint); m.position.copy(r.start); m.rotation.y = r.yaw; group.add(m); return { r, m }; });
+  const floats = course.things.filter((o) => o.kind === 'float').map((o) => { const shape = land.shapes['float' + o.shape], m = new THREE.Mesh(shape.near, land.paint); m.position.set(o.x, 0, o.z); m.rotation.y = o.yaw; group.add(m); return { o, m, shape }; });
 
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(0, 0, 0, 'YXZ'), P = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1), I = new THREE.Matrix4(), L = { x: 1, y: 1, z: 0 }, fix = [...data.things, ['bar', data.hut[0], 1.5, data.hut[1]]].map(([kind, x, y, z], i) => ({ kind, x, y, z, l: { x: 0.95, y: 0.9, z: 0 }, m: new THREE.Matrix4().makeRotationY(i * 1.9).setPosition(x, y - 0.1, z) }));
   return {
@@ -69,8 +69,8 @@ export async function createProps({ env, course, data, land, font }) {
       const seen = (x, z, far, r) => { const dx = x - eye.x, dz = z - eye.z, d = Math.hypot(dx, dz); return d < far && (d < r + 14 || dx * dir.x + dz * dir.z > -0.15 * d); };
       for (const p of fix) { const b = batches[p.kind]; if (seen(p.x, p.z, b.far, 6)) b.push(p.m, p.l); }
       // Ramps, floats and buoys ride the swell; a knocked one leans away and dips.
-      for (const { r, m } of ramps) m.position.y = r.base = water.heightAt(r.x, r.z, t) - 0.12;
-      for (const { o, m } of floats) { const x = o.x + o.ox, z = o.z + o.oz; o.spin += (o.spin0 - o.spin) * Math.min(1, dt * 0.4); o.yaw += o.spin * dt; m.position.set(x, water.heightAt(x, z, t) - 0.05 - o.dip * 0.5, z); m.rotation.set(0, o.yaw, Math.sin(t * 0.9 + o.ph) * 0.05); }
+      for (const { r, m } of ramps) { m.geometry = Math.hypot(r.x - eye.x, r.z - eye.z) > 45 ? land.shapes.ramp.far : land.shapes.ramp.near; m.position.y = r.base = water.heightAt(r.x, r.z, t) - 0.12; }
+      for (const { o, m, shape } of floats) { const x = o.x + o.ox, z = o.z + o.oz; m.geometry = Math.hypot(x - eye.x, z - eye.z) > 30 ? shape.far : shape.near; o.spin += (o.spin0 - o.spin) * Math.min(1, dt * 0.4); o.yaw += o.spin * dt; m.position.set(x, water.heightAt(x, z, t) - 0.05 - o.dip * 0.5, z); m.rotation.set(0, o.yaw, Math.sin(t * 0.9 + o.ph) * 0.05); }
       for (const o of course.things) if (o.kind === 'buoy' && seen(o.x, o.z, batches.buoy.far, 2)) {
         const x = o.x + o.ox, z = o.z + o.oz, y = water.heightAt(x, z, t), e = 0.6, sx = (water.heightAt(x + e, z, t) - y) / e, sz = (water.heightAt(x, z + e, t) - y) / e; water.light(x, z, L);
         E.set(clamp1(sz + o.vz * 0.14) + Math.sin(t * 1.4 + o.x) * 0.05, 0, clamp1(-sx - o.vx * 0.14) + Math.cos(t * 1.2 + o.z) * 0.05); batches.buoy.push(M.compose(P.set(x, y - 0.12 - o.dip, z), Q.setFromEuler(E), one), L, COLORS[o.color]);

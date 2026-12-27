@@ -24,7 +24,7 @@ export const loadSki = () => (data ||= Promise.all([fetch(ASSETS + 'ski.json').t
     const n = new Int8Array(take(v * 4)), nn = new Float32Array(v * 3), part = new Float32Array(v), s = new Uint8Array(take(v * 4)), ps = new Float32Array(v * 2);
     for (let k = 0; k < v; k++) { nn[k * 3] = n[k * 4] / 127; nn[k * 3 + 1] = n[k * 4 + 1] / 127; nn[k * 3 + 2] = n[k * 4 + 2] / 127; ps[k * 2] = n[k * 4 + 3]; ps[k * 2 + 1] = s[k * 4] / 255; }
     g.setAttribute('normal', new THREE.BufferAttribute(nn, 3)); g.setAttribute('part', new THREE.BufferAttribute(ps, 2)); g.setIndex(new THREE.BufferAttribute(new Uint32Array(take(i * 4)), 1)); return g;
-  }) };
+  }).map((g, k) => { const far = new THREE.BufferGeometry(); for (const a in g.attributes) far.setAttribute(a, g.attributes[a]); far.setIndex(new THREE.BufferAttribute(new Uint32Array(take(meta.parts[k].far * 4)), 1)); return { near: g, far }; }) };
 }));
 
 // The name down the side.
@@ -60,12 +60,13 @@ export async function createSki({ env, paint, font, riser = SEAT.riser }) {
     return vec4(env.finish(c), 1);
   })();
   const root = new THREE.Group(), body = new THREE.Group(), bar = new THREE.Group(); root.add(body);
-  const hull = new THREE.Mesh(geos[0], mat), stick = new THREE.Mesh(geos[1], mat); hull.position.z = -(pivot[2] + SEAT.ahead);
+  const hull = new THREE.Mesh(geos[0].near, mat), stick = new THREE.Mesh(geos[1].near, mat); hull.position.z = -(pivot[2] + SEAT.ahead);
   stick.position.set(0, -pivot[1], -pivot[2]); bar.position.set(0, pivot[1] + riser, -SEAT.ahead); bar.add(stick); body.add(hull, bar);
   const grips = [-0.300, 0.300].map((x) => { const g = new THREE.Object3D(); g.position.set(x, -0.021, 0.071); bar.add(g); return g; });
   const sample = { x: 1, y: 1, z: 0 }, splash = { y: 0, vy: 0, p: 0, vp: 0 };
   return { root, body, bar, grips, mat, light, eye: new THREE.Vector3(0, bar.position.y + SEAT.below, 0),
     // Hitting the water after a jump: the hull plunges, then rears up out of its own splash. (For the eye only: the ride is craft.js.)
+    lod(d) { const k = d > 11 ? 'far' : 'near'; hull.geometry = geos[0][k]; stick.geometry = geos[1][k]; },
     plunge(v) { splash.vy = -Math.min(4, v * 0.8); splash.vp = Math.min(2.6, v * 0.55); },
     // steady: how much of the hull's lean shows (less for the one you sit on).
     place(c, water, dt, steady = 1) {
@@ -78,7 +79,7 @@ export async function createSki({ env, paint, font, riser = SEAT.riser }) {
 // Jane's jetski scan (Ilia, Nov 18): she stands in the footwells, leaning on
 // the bar with both hands. Scan units, y down, facing -z: the middle of her
 // hands. The rigged Jane takes this place when she is ready.
-const SCAN = { file: 'jane-jetski-75k.spz', unit: 1.75 / 1.80, hands: [-0.068, -1.1505, -0.478] };
+const SCAN = { file: 'jane-jetski-40k.spz', unit: 1.75 / 1.80, hands: [-0.068, -1.1505, -0.478] };
 export async function createJane({ renderer, ski }) {
   const { GpuArrays, SplatCollection, SplatGenerator, SplatRenderer, loadSplats } = await import('@sparkjsdev/radix');
   const arrays = GpuArrays.fromData(renderer, await loadSplats(ASSETS + SCAN.file)), anchor = new THREE.Object3D(), k = SCAN.unit, [hx, hy, hz] = SCAN.hands;

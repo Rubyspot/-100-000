@@ -28,11 +28,15 @@ export function createWater({ env, map, ripple, foam, sand, landDist, wake = nul
   const soft = (h) => h.mul(0.9).div(abs(h).mul(1.1).add(1));      // small waves as they are, big ones held down
 
   // Rings around the eye, half a metre apart near it, out to the horizon.
-  const radii = [0]; { let r = 0, s = 0.5; while (r < 40) { r += s; radii.push(r); } while (r < 5200) { s *= 1.07; r += s; radii.push(r); } }
-  const S = 144, pos = [0, 0, 0], idx = [], ring = (i, j) => 1 + (i - 1) * S + (j % S);
+  const radii = [0]; { let r = 0, s = 0.5; while (r < 40) { r += s; radii.push(r); } while (r < 5200) { s *= 1.085; r += s; radii.push(r); } }
+  // Cut like a cake, so that the slices behind you are not drawn.
+  const S = 144, CUTS = 8, pos = [0, 0, 0], ring = (i, j) => 1 + (i - 1) * S + (j % S);
   for (let i = 1; i < radii.length; i++) for (let j = 0; j < S; j++) { const a = (j / S) * Math.PI * 2; pos.push(Math.cos(a) * radii[i], 0, Math.sin(a) * radii[i]); }
-  for (let j = 0; j < S; j++) idx.push(0, ring(1, j + 1), ring(1, j)); for (let i = 1; i < radii.length - 1; i++) for (let j = 0; j < S; j++) { const a = ring(i, j), b = ring(i, j + 1), c = ring(i + 1, j), d = ring(i + 1, j + 1); idx.push(a, b, c, b, d, c); }
-  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx);
+  const place = new THREE.Float32BufferAttribute(pos, 3), slices = Array.from({ length: CUTS }, (_, k) => {
+    const idx = [], from = k * S / CUTS, to = from + S / CUTS, g = new THREE.BufferGeometry(); g.setAttribute('position', place);
+    for (let j = from; j < to; j++) idx.push(0, ring(1, j + 1), ring(1, j)); for (let i = 1; i < radii.length - 1; i++) for (let j = from; j < to; j++) { const a = ring(i, j), b = ring(i, j + 1), c = ring(i + 1, j), d = ring(i + 1, j + 1); idx.push(a, b, c, b, d, c); }
+    g.setIndex(idx); g.userData.angle = (from + to) / S * Math.PI; return g;
+  });
 
   // The swell at a vertex: where it moves to, and its normal.
   const base = attribute('position', 'vec3').add(u.center);
@@ -98,7 +102,7 @@ export function createWater({ env, map, ripple, foam, sand, landDist, wake = nul
     col.addAssign(vec3(0.05, 0.30, 0.30).mul(under).mul(clamp(foamIn, 0, 1)).mul(0.55));
     return vec4(env.finish(mix(col, foamLit, white)), 1);
   })();
-  const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; mesh.renderOrder = 5;
+  const mesh = new THREE.Group(), cake = slices.map((g) => { const m = new THREE.Mesh(g, mat); m.frustumCulled = false; m.renderOrder = 5; mesh.add(m); return { m, x: Math.cos(g.userData.angle), z: Math.sin(g.userData.angle) }; });
 
   // ---------- the same swell on the CPU ----------
   const cam = { x: 0, z: 0 }, d = { x: 0, y: 0, z: 0 }, ss = THREE.MathUtils.smoothstep; let calm = 1;
@@ -118,7 +122,11 @@ export function createWater({ env, map, ripple, foam, sand, landDist, wake = nul
   return {
     mesh, uniforms: u, heightAt, t: 0,
     // eye: the head; crafts: the two jetskis, for their shade.
-    update(eye, crafts) {
+    // dir: where it looks, level; level: how level (1 to the horizon, 0 straight down or up).
+    update(eye, crafts, dir, level) {
+      // Slices within 65 degrees of the look, and half a slice; looking down brings in the ones at your sides, then all.
+      const wide = level < 0.92 ? -1 : Math.cos(Math.asin(Math.min(1, 0.907 / level)) + Math.PI / 8);
+      for (const c of cake) c.m.visible = c.x * dir.x + c.z * dir.z > wide;
       cam.x = eye.x; cam.z = eye.z; u.eye.value.copy(eye); u.center.value.set(Math.round(eye.x * 2) / 2, 0, Math.round(eye.z * 2) / 2); if (wake) u.wakeRect.value.set(wake.rect.x, wake.rect.y, wake.rect.z, 1);
       [u.hullA, u.hullB].forEach((h, i) => { const c = crafts[i]; h.value.set(c.x, c.z, c.yaw, Math.max(0, 1 - Math.max(0, c.y + 0.2 - heightAt(c.x, c.z, this.t)) * 0.8)); });
     },
