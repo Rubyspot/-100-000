@@ -398,50 +398,55 @@ rerest({'root': Rx(STAND), 'clav_L': Rx(-STAND * 0.92), 'clav_R': Rx(-STAND * 0.
         'neck': Rx(-STAND * 0.45), 'neck2': Rx(-STAND * 0.3), 'neck3': Rx(-STAND * 0.25), 'tail': Rx(-24)})
 
 def flatten_gape():
-    """The lower jaw's feathered cheek in the FBX flares out sideways under
-    the gape like a moustache: pull it in toward the beak and smooth it
-    into the face."""
-    import bmesh
+    """The lower jaw's feathered flange flares out sideways under the gape
+    like a moustache. Squeeze the side of the face there toward the
+    midline with a map that is monotonic in |x| for each (y, z) and fades
+    out over 2-3 cm, so the flange tucks in against the cheek and no
+    surfaces cross. Applies to every vertex, whatever bone moves it."""
     ob = OBJS['GullBody']
-    names = {g.index: g.name for g in ob.vertex_groups}
-    jw = {}
+    K = float(os.environ.get('GAPEK', 0.85))     # how much of the excess goes
+    T = 0.011                                     # beak-root half-width kept
+    c = np.array([0.104, 0.190])                  # gl (y, z) of the gape corner
+    sg = np.array([0.013, 0.020])
+    n = 0
     for v in ob.data.vertices:
-        jw[v.index] = sum(g.weight for g in v.groups if names[g.group] == 'jaw')
-    bm = bmesh.new()
-    bm.from_mesh(ob.data)
-    sel, k = [], {}
-    for v in bm.verts:
         p = C.T @ np.array(v.co)
-        w = jw[v.index]
-        if w < 0.25 or abs(p[0]) < 0.006 or not (0.165 < p[2] < 0.222) or p[1] > 0.126:
+        ax = abs(p[0])
+        if ax <= T:
             continue
-        f = min(1.0, (w - 0.25) / 0.1) * min(1.0, (0.222 - p[2]) / 0.01) * min(1.0, (p[2] - 0.165) / 0.01)
-        sel.append(v)
-        k[v.index] = f
-    for _ in range(4):
-        bmesh.ops.smooth_vert(bm, verts=sel, factor=0.5, use_axis_x=True, use_axis_y=True, use_axis_z=True)
-    # after the smoothing, so the unmoved border can't pull the flap back out
-    gk = float(os.environ.get('GAPEK', 0.6))
-    for v in sel:
-        v.co.x *= 1 - gk * k[v.index]
-    bm.to_mesh(ob.data)
-    bm.free()
+        d = (np.array([p[1], p[2]]) - c) / sg
+        w = np.exp(-0.5 * float(d @ d))
+        if w < 0.01:
+            continue
+        nx = T + (ax - T) * (1 - K * w)
+        p[0] = np.sign(p[0]) * nx
+        v.co = C @ p
+        n += 1
     ob.data.update()
-    print('gape verts', len(sel))
-    if os.environ.get('GAPESTAT'):
-        allp = np.array([C.T @ np.array(v.co) for v in ob.data.vertices])
-        J = np.array([jw[i] for i in range(len(allp))])
-        m = (J > 0.3) & (np.abs(allp[:, 0]) > 0.006)
-        q = allp[m]
-        print('jaw side verts', m.sum(), 'x', q[:,0].min(), q[:,0].max(), 'y', q[:,1].min(), q[:,1].max(), 'z', q[:,2].min(), q[:,2].max())
-        for zz in np.arange(0.15, 0.27, 0.01):
-            mm = m & (allp[:,2] >= zz) & (allp[:,2] < zz + 0.01)
-            if mm.any():
-                r = allp[mm]
-                print('z %.2f n %4d |x|max %.4f y %.4f..%.4f' % (zz, mm.sum(), np.abs(r[:,0]).max(), r[:,1].min(), r[:,1].max()))
+    print('gape verts', n)
+
+
+def enlarge_eyes():
+    """The eyeballs sit a little deep and low in the sockets: scale each up
+    about its centre and nudge it outward so a thin even ring shows."""
+    ob = OBJS['GullEyes']
+    S = float(os.environ.get('EYES', 1.08))
+    out = float(os.environ.get('EYEOUT', 0.0006))
+    up = float(os.environ.get('EYEUP', 0.0004))
+    P = np.array([C.T @ np.array(v.co) for v in ob.data.vertices])
+    for sgn in (1, -1):
+        m = np.sign(P[:, 0]) == sgn
+        ctr = P[m].mean(axis=0)
+        axis = np.array([sgn * 0.92, 0.08, 0.38]); axis /= np.linalg.norm(axis)
+        P[m] = ctr + (P[m] - ctr) * S + axis * out + np.array([0, up, 0])
+    for v, p in zip(ob.data.vertices, P):
+        v.co = C @ p
+    ob.data.update()
+
 
 
 flatten_gape()
+enlarge_eyes()
 if os.environ.get('GAPEDBG'):
     ob = OBJS['GullBody']; names = {g.index: g.name for g in ob.vertex_groups}
     import collections
