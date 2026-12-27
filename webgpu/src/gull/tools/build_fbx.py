@@ -397,6 +397,64 @@ STAND = 36
 rerest({'root': Rx(STAND), 'clav_L': Rx(-STAND * 0.92), 'clav_R': Rx(-STAND * 0.92),
         'neck': Rx(-STAND * 0.45), 'neck2': Rx(-STAND * 0.3), 'neck3': Rx(-STAND * 0.25), 'tail': Rx(-24)})
 
+def flatten_gape():
+    """The lower jaw's feathered cheek in the FBX flares out sideways under
+    the gape like a moustache: pull it in toward the beak and smooth it
+    into the face."""
+    import bmesh
+    ob = OBJS['GullBody']
+    names = {g.index: g.name for g in ob.vertex_groups}
+    jw = {}
+    for v in ob.data.vertices:
+        jw[v.index] = sum(g.weight for g in v.groups if names[g.group] == 'jaw')
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    sel, k = [], {}
+    for v in bm.verts:
+        p = C.T @ np.array(v.co)
+        w = jw[v.index]
+        if w < 0.25 or abs(p[0]) < 0.006 or not (0.165 < p[2] < 0.222) or p[1] > 0.126:
+            continue
+        f = min(1.0, (w - 0.25) / 0.1) * min(1.0, (0.222 - p[2]) / 0.01) * min(1.0, (p[2] - 0.165) / 0.01)
+        sel.append(v)
+        k[v.index] = f
+    for _ in range(4):
+        bmesh.ops.smooth_vert(bm, verts=sel, factor=0.5, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+    # after the smoothing, so the unmoved border can't pull the flap back out
+    gk = float(os.environ.get('GAPEK', 0.6))
+    for v in sel:
+        v.co.x *= 1 - gk * k[v.index]
+    bm.to_mesh(ob.data)
+    bm.free()
+    ob.data.update()
+    print('gape verts', len(sel))
+    if os.environ.get('GAPESTAT'):
+        allp = np.array([C.T @ np.array(v.co) for v in ob.data.vertices])
+        J = np.array([jw[i] for i in range(len(allp))])
+        m = (J > 0.3) & (np.abs(allp[:, 0]) > 0.006)
+        q = allp[m]
+        print('jaw side verts', m.sum(), 'x', q[:,0].min(), q[:,0].max(), 'y', q[:,1].min(), q[:,1].max(), 'z', q[:,2].min(), q[:,2].max())
+        for zz in np.arange(0.15, 0.27, 0.01):
+            mm = m & (allp[:,2] >= zz) & (allp[:,2] < zz + 0.01)
+            if mm.any():
+                r = allp[mm]
+                print('z %.2f n %4d |x|max %.4f y %.4f..%.4f' % (zz, mm.sum(), np.abs(r[:,0]).max(), r[:,1].min(), r[:,1].max()))
+
+
+flatten_gape()
+if os.environ.get('GAPEDBG'):
+    ob = OBJS['GullBody']; names = {g.index: g.name for g in ob.vertex_groups}
+    import collections
+    hist = collections.Counter()
+    for v in ob.data.vertices:
+        p = C.T @ np.array(v.co)
+        if 0.09 < p[1] < 0.12 and 0.17 < p[2] < 0.215 and abs(p[0]) > 0.012:
+            gs = tuple(sorted((names[g.group], round(g.weight, 1)) for g in v.groups if g.weight > 0.05))
+            hist[(round(p[2], 2), round(abs(p[0]), 3) // 0.004 * 0.004, gs)] += 1
+    for k, c in sorted(hist.items())[:60]:
+        print('G', k, c)
+    sys.exit(0)
+
 AX.update({
     'upperarm_L': unit(HEADPOS['forearm_L'] - HEADPOS['upperarm_L']),
     'forearm_L': unit(HEADPOS['hand_L'] - HEADPOS['forearm_L']),

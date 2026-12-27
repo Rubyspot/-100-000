@@ -153,14 +153,24 @@ def paint_body(ob, C, OUT, S=2048):
     for sgn, (c, eax, rad) in EYES.items():
         d = P - c
         r = np.linalg.norm(d - (d @ eax)[..., None] * eax, axis=-1)
-        ring = smooth(rad * 1.38, rad * 1.22, r) * smooth(rad * 0.95, rad * 1.05, r) * (np.sign(x) == sgn) * (np.abs(d @ eax) < rad * 1.5)
-        col = mix(col, RING * 0.92, ring * 0.9)
+        near = (np.sign(x) == sgn) * (np.abs(d @ eax) < rad * 1.5)
+        ring = smooth(rad * 1.20, rad * 1.10, r) * near
+        col = mix(col, srgb('#d9502a'), ring * 0.9)
+        # inside the ring: the lid's wet edge, so no white shows
+        col = mix(col, srgb('#7a3a26'), smooth(rad * 1.08, rad * 1.02, r) * near)
     # beak: yellow horn ahead of the feathering, red spot near the gonys,
     # paler tip; gape line darker
     horn = smooth(0.204, 0.212, z + 0.10 * (0.118 - y)) * smooth(0.3, 0.6, beakw + jaww)
+    # the jaw flange tucked against the cheek stays feathered
+    horn *= 1 - smooth(0.013, 0.017, ax) * smooth(0.216, 0.206, z)
+    # the gape flange along each side of the beak's root is bare skin, not
+    # feathers: yellow running into an orange corner
+    gape = smooth(0.80, 0.92, jaww) * smooth(0.197, 0.203, z) * smooth(0.005, 0.008, ax) * (1 - smooth(0.011, 0.014, ax)) * (1 - smooth(0.207, 0.214, z + 0.10 * (0.118 - y)))
+    horn = np.maximum(horn, gape)
     gonys = smooth(0.010, 0.002, np.linalg.norm((P - np.array([0.0, 0.101, 0.250])) * [0.8, 1.6, 0.7], axis=-1))
     bk = mix(np.broadcast_to(YELLOW, (S, S, 3)), BEAK_TIP, smooth(0.25, 0.268, z) * 0.6)
     bk = mix(bk, RED, gonys * smooth(0.3, 0.6, jaww))
+    bk = mix(bk, srgb('#e88a2a'), gape * smooth(0.205, 0.19, z) * 0.8)
     bk *= (1 + 0.03 * fine)[..., None]
     col = mix(col, bk, horn)
     # legs and feet: pink, darker in the creases
@@ -169,13 +179,11 @@ def paint_body(ob, C, OUT, S=2048):
     col = mix(col, lg, smooth(0.35, 0.65, legm))
 
     # height: feather-tip ridges on the plumage, scutes on the legs
-    ridges = 0.5 + 0.5 * np.sin((P[..., 0] * 9 + P[..., 2] * 180 + P[..., 1] * 60) + noise * 1.5)
-    hgt = 0.35 * fine + 0.15 * noise
-    hgt += (1 - horn) * (1 - legm) * 0.25 * ridges * (0.4 + 0.6 * wing)
+    hgt = 0.22 * fine + 0.10 * noise
     scutes = 0.5 + 0.5 * np.sin(P[..., 1] * 1400)
     hgt = hgt * (1 - legm) + legm * (0.5 * scutes + 0.2 * fine)
     hgt = hgt * (1 - horn) + horn * 0.1 * fine
-    nrm = normal_from_height(gaussian_filter(hgt, 1.0), 0.45)
+    nrm = normal_from_height(gaussian_filter(hgt, 0.6), 0.16)
     rough = 0.82 - 0.40 * horn - 0.18 * smooth(0.35, 0.65, legm)
     occ = np.ones((S, S), np.float32)
     return col, nrm, rough, occ, cov
@@ -283,7 +291,7 @@ def paint_feathers(ob, C, OUT, S=2048):
             # grey tongue on the inner web
             colr = mix(colr, GREY, (s < -0.2) * smooth(black_from + 0.05, black_from + 0.18, t) * smooth(0.85, 0.75, t) * 0.6 * (i < 6))
         elif dom.startswith('tail'):
-            colr = np.broadcast_to(WHITE, (len(t), 3)).copy()
+            colr = np.broadcast_to(WHITE * 1.03, (len(t), 3)).copy()
         else:
             colr = np.broadcast_to(GREY, (len(t), 3)).copy()
             colr = mix(colr, WHITE, smooth(0.80, 0.88, t))      # white trailing edge band
@@ -295,6 +303,9 @@ def paint_feathers(ob, C, OUT, S=2048):
         # rounded tip cut out of the card
         tipcut = smooth(1.0, 0.97, t + 0.35 * (np.abs(s) ** 2) * smooth(0.6, 1.0, t))
         alpha = tipcut * smooth(1.0, 0.94, np.abs(s))
+        if dom.startswith('tail'):
+            alpha = alpha * smooth(1.0, 0.80, np.abs(s)) * smooth(1.0, 0.90, t) + 0.0
+            alpha = np.clip(alpha + 0.25 * noise[sel] * smooth(0.6, 1.0, np.abs(s)), 0, 1)
         col[sel, :3] = colr
         col[sel, 3] = alpha
         hgt[sel] = 0.5 * rach + 0.15 * barbs + 0.1 * noise[sel]
@@ -322,7 +333,7 @@ def paint_eyes(ob, C, OUT, S=512):
         sel = (np.sign(P[..., 0]) == sgn) & (toe < 0.5)
         e = mix(np.broadcast_to(IRIS, (S, S, 3)), srgb('#c9a040'), smooth(0.45, 0.7, r) * 0.5)
         e = mix(e, BLACK * 0.4, smooth(0.25, 0.21, r))
-        e = mix(e, RING * 0.9, smooth(0.78, 0.86, r))
+        e = mix(e, srgb('#8a6a30'), smooth(0.90, 1.0, r) * 0.6)
         col = np.where(sel[..., None], e, col)
     col = np.where((toe > 0.5)[..., None], CLAW, col)
     nrm = np.zeros((S, S, 3), np.float32)
