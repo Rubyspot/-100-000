@@ -27,6 +27,7 @@ import { createHud, createButtons, fmtTime } from './hud.js';
 import { createAudio } from './audio.js';
 import { createParticles } from './effects.js';
 import { createCoach } from './coach.js';
+import { forSession } from '../core/renderer.js';
 
 export { LEVELS };
 export const SURF_FEATURES = ['hand-tracking'];
@@ -708,16 +709,26 @@ export function createSurf(ctx) {
     hud = createHud(camera);
     scene.add(menu.group, menuBtn.group, skipBtn.group);
     await coach.ready;
-    // Jane's splats compile with the rest on WebGPU; three's WebGL2 compileAsync can't take them, so there they join after.
-    const splatsInCompile = !!(renderer.backend && renderer.backend.isWebGPUBackend);
-    if (coach.splats && splatsInCompile) scene.add(coach.splats);
+    if (coach.splats) {
+      // Jane's splats compile with the rest. On WebGL2 a worker sorts them first, and
+      // until it has an order there is nothing to draw (three's compileAsync then fails).
+      const cam = forSession(renderer, camera);
+      scene.add(coach.splats);
+      coach.group.updateMatrixWorld(true);
+      if (coach.splats.prepare) {
+        coach.splats.prepare(cam);
+        for (let i = 0; !ctx.isWebGPU && i < 60 && coach.splats.viewFor(cam).order?.collection !== coach.splats.collection; i++) {
+          await new Promise((r) => setTimeout(r, 50));
+          coach.splats.prepare(cam);
+        }
+      }
+    }
     coach.prime();
     // The HUD and the fade are compiled with the scene, then wait off it until start() puts them on the camera.
     camera.remove(hud.root);
     scene.add(hud.root, fade);
     await renderer.compileAsync(scene, camera).catch((e) => console.warn('[surf] compile', e));
     scene.remove(hud.root, fade);
-    if (coach.splats && !splatsInCompile) scene.add(coach.splats);
     menuBtn.group.visible = false; skipBtn.group.visible = false;
     coach.arms.hide();
   })();
