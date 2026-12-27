@@ -3,26 +3,29 @@
 // crease from having been in a wallet, and the bend has a life of its own: a
 // damped spring pushed by the air and by the hand that holds it.
 //
-// It falls the way a note falls, in slow motion: swinging from side to side
-// on the air, tilted up at the end of each swing, sinking faster on the way
-// down and almost stopping at the turns, rolling over once on the way. It
-// stays in a column in front of the player's face and never sinks below the
+// It slips through the ceiling, end first, with a line of gold where it comes
+// through, and falls the way a note falls, in slow motion: swinging from side
+// to side on the air, tilted up at the end of each swing, rolling over once on
+// the way. Up there it is as quick as it has to be, within the player's reach
+// slow. It stays in a column in front of their face and never sinks below the
 // height it is given: there it rides on the air until someone takes it.
 //
-//   launch({ to, seconds, column, lowest })    blown off the gull's beak, then falls
+//   drop({ from, column, top, lowest })        through the ceiling at `from`, then falls
 //   fall({ at, speed, column, lowest })        let go
 //   hold(grip, u, v)                           held; grip(out) gives { pos, normal, along }
 //   pointAt(u, v, out), distanceTo(point)      for hands and the gull's beak
 import * as THREE from 'three/webgpu';
 import {
-  abs, dot, float, frontFacing, max, mix, normalLocal, normalize, select, smoothstep, texture, uniform, uv, varying, vec2, vec3, vec4,
+  abs, clamp, dot, float, frontFacing, max, mix, normalLocal, normalize, positionWorld, pow, select, smoothstep, texture, uniform, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl';
 
 export const LENGTH = 0.156, WIDTH = 0.0663; // a real note, metres
 const NX = 30, NY = 8, STEPS = 48;
 const HALF_L = LENGTH / 2, HALF_W = WIDTH / 2;
 
-const SINK = 0.175;        // m/s on average: a real one takes about 1
+const SINK = 0.175;        // m/s on average, within reach: a real one takes about 1
+const SINK_HIGH = [0.26, 0.60], HIGH_SEC = 2.2; // above that: so fast that it takes this long
+const SLIP_SEC = 0.85;     // to slip through the ceiling
 const SWING = 0.105;       // metres to each side
 const SWING_SEC = 1.85;    // there and back
 const TILT = 0.62;         // radians at the end of a swing
@@ -144,7 +147,9 @@ export function createBill({ parent, url, light }) {
   // Lit by the room as a whole (it hangs in real light): bright from above,
   // some from the side it faces, light through the paper, and the portal's
   // gold on the side turned to it.
-  const lamp = { level: uniform(1), glow: uniform(0), hint: uniform(0) };
+  // Above `ceiling` it isn't drawn; `burn`: the line of gold where it is cut.
+  const NONE = 1000;
+  const lamp = { level: uniform(1), glow: uniform(0), hint: uniform(0), ceiling: uniform(NONE), burn: uniform(0) };
   const material = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, fog: false, toneMapped: false });
   const inRoom = uniform(new THREE.Matrix3());
   {
@@ -166,7 +171,11 @@ export function createBill({ parent, url, light }) {
     // Close to a hand the edge catches light: it can be taken.
     const edge = max(abs(at.x.sub(0.5)).mul(2), abs(at.y.sub(0.5)).mul(2));
     const rim = smoothstep(0.90, 1.0, edge).mul(lamp.hint);
-    material.colorNode = vec4(paper.mul(room.mul(lamp.level)).mul(tint).add(paper.mul(vec3(1.0, 0.56, 0.2)).mul(gold)).add(vec3(1.0, 0.72, 0.3).mul(rim.mul(0.55))), 1);
+    const under = lamp.ceiling.sub(positionWorld.y); // metres under the ceiling
+    material.maskNode = under.greaterThan(0);
+    const cut = pow(clamp(float(1).sub(under.div(0.032)), 0, 1), 1.5).mul(lamp.burn);
+    const lit = paper.mul(room.mul(lamp.level)).mul(tint).add(paper.mul(vec3(1.0, 0.56, 0.2)).mul(gold)).add(vec3(1.0, 0.72, 0.3).mul(rim.mul(0.55)));
+    material.colorNode = vec4(mix(lit, mix(vec3(1.0, 0.42, 0.07), vec3(1.0, 0.90, 0.62), cut.mul(cut)), cut), 1);
   }
   const mesh = new THREE.Mesh(geometry, material);
   mesh.frustumCulled = false;
@@ -175,12 +184,11 @@ export function createBill({ parent, url, light }) {
   // ---------- state ----------
 
   const state = {
-    mode: 'none',            // none | blown | fall | held
-    t: 0, seed: 0, phase: 0, y: 0, sink: 0, lowest: 0, since: 0, atLowest: 0, roll: 0, rollAt: 0,
+    mode: 'none',            // none | slip | fall | held
+    t: 0, seed: 0, phase: 0, y: 0, sink: 0, high: SINK, top: -100, lowest: 0, since: 0, atLowest: 0, roll: 0, rollAt: 0,
     column: new THREE.Vector3(), toPlayer: new THREE.Vector3(0, 0, 1), eyes: 1.6, centre: new THREE.Vector3(), centreV: new THREE.Vector3(), swingAngle: 0,
     gust: new THREE.Vector3(), gustV: new THREE.Vector3(),
     grip: null, ease: 1, easeSec: 0.2, u: 0, v: 0, taut: 0, twist: 0,
-    to: new THREE.Vector3(), left: 0, blowSec: 1, side: 1,
   };
   const velocity = new THREE.Vector3(), last = new THREE.Vector3(), accel = new THREE.Vector3(), lastV = new THREE.Vector3();
   const from = { pos: new THREE.Vector3(), quat: new THREE.Quaternion() };
@@ -203,6 +211,7 @@ export function createBill({ parent, url, light }) {
     state.sink = Math.max(-0.5, Math.min(0.5, -state.centreV.y));
     state.column.copy(column);
     state.lowest = lowest;
+    state.high = SINK; state.top = -100;
     state.since = 0; state.atLowest = 0;
     if (!keep) state.seed = Math.random() * 10;
     state.phase = -Math.PI / 2 + 0.6;
@@ -216,52 +225,40 @@ export function createBill({ parent, url, light }) {
     root.visible = true;
   }
 
-  // Blown off by a gust: up and over to `to`, turning over on the way, and
-  // from there it falls.
-  function launch({ to, seconds, speed, column, lowest, side = 1 }) {
-    state.mode = 'blown';
+  // Through the ceiling at `from`, and down to the column, quickly to the
+  // height `top`, slowly from there.
+  function drop({ from: at, column, top, lowest }) {
+    state.mode = 'slip';
     state.grip = null;
-    from.pos.copy(root.position); from.quat.copy(root.quaternion);
-    pose.pos.copy(root.position); pose.quat.copy(root.quaternion);
     state.ease = 1;
-    state.centre.copy(root.position);
-    state.centreV.copy(speed);
-    state.to.copy(to);
-    state.left = state.blowSec = seconds;
-    state.side = side;
+    state.centre.copy(at);
+    state.y = at.y;
     state.column.copy(column);
-    state.lowest = lowest;
+    state.top = top; state.lowest = lowest;
+    state.high = THREE.MathUtils.clamp((at.y - top) / HIGH_SEC, ...SINK_HIGH);
     state.since = 0; state.atLowest = 0;
     state.seed = Math.random() * 10;
     shape.weight = 0;
+    lamp.ceiling.value = at.y; lamp.burn.value = 1;
+    fresh = true;
     root.visible = true;
   }
-  function blownStep(dt) {
-    const s = state, T = s.left;
+  function slipStep(dt) {
+    const s = state;
     s.since += dt;
-    if (T <= dt) {
-      s.centreV.set(0, -0.06, 0);
-      const { column, lowest } = s;
-      fall({ speed: s.centreV, column, lowest });
-      return fallStep(dt);
-    }
-    // The smoothest way there: the same cubic, asked again every frame.
-    for (const k of ['x', 'y', 'z']) {
-      const d = s.to[k] - s.centre[k], v = s.centreV[k], w = k === 'y' ? -0.06 : 0;
-      const a = (6 * d - 2 * T * (2 * v + w)) / (T * T), j = (-12 * d + 6 * T * (v + w)) / (T * T * T);
-      s.centre[k] += v * dt + (a * dt * dt) / 2 + (j * dt * dt * dt) / 6;
-      s.centreV[k] += a * dt + (j * dt * dt) / 2;
-    }
-    s.left -= dt;
-    const k = 1 - s.left / s.blowSec, e = smooth(k);
-    // Whirling round its way as it goes.
-    _a.subVectors(s.to, from.pos).setY(0);
-    if (_a.lengthSq() < 1e-4) _a.set(0, 0, 1);
-    _b.crossVectors(Y, _a.normalize()); // across the way
-    const turn = s.side * 2 * Math.PI * 1.15 * e, r = 0.085 * Math.sin(Math.PI * k);
-    pose.pos.copy(s.centre).addScaledVector(_b, Math.sin(turn) * r).addScaledVector(Y, (1 - Math.cos(turn)) * r * 0.5);
-    pose.quat.copy(from.quat).multiply(_q.setFromAxisAngle(X, 2 * Math.PI * 1.5 * e)).multiply(_q.setFromAxisAngle(Y, 0.5 * Math.sin(turn)));
-    pose.quat.premultiply(_q.setFromAxisAngle(Y, s.side * 0.9 * e));
+    // Its own weight draws it out, a short edge first, its face to the player.
+    const way = LENGTH + 0.012, k = Math.min(1, s.since / SLIP_SEC);
+    pose.pos.copy(s.centre);
+    pose.pos.y += HALF_L + 0.006 - way * k * k;
+    pose.quat.setFromRotationMatrix(_m.makeBasis(_a.set(0, -1, 0), _b.crossVectors(_n.copy(s.toPlayer), _a).normalize(), _n));
+    // It hangs in the slit as on a hinge and sways a little.
+    pose.quat.premultiply(_q.setFromAxisAngle(s.toPlayer, 0.10 * Math.sin(s.since * 5.2 + s.seed) * k));
+    pose.quat.premultiply(_q.setFromAxisAngle(_b, 0.16 * k * k));
+    if (k < 1) return;
+    root.position.copy(pose.pos); root.quaternion.copy(pose.quat);
+    const { column, lowest, high, top } = s;
+    fall({ speed: _d.set(0, (-2 * way) / SLIP_SEC, 0), column, lowest });
+    s.high = high; s.top = top;
   }
 
   // Held at the point (u, v) of the sheet (metres from its middle) by
@@ -298,11 +295,12 @@ export function createBill({ parent, url, light }) {
   function fallStep(dt) {
     const s = state;
     s.since += dt;
-    const w = ((Math.PI * 2) / SWING_SEC) * (1 + 0.16 * drift(s.since * 1.3, s.seed));
+    const w = ((Math.PI * 2) / SWING_SEC) * (1 + 0.16 * drift(s.since * 1.3, s.seed)) * (1 + 0.25 * smooth((s.y - s.top) / 0.3));
     s.phase += w * dt;
-    // Sinks at an even pace, slower and slower just above the lowest height.
-    const room = s.y - s.lowest;
-    const want = SINK * smooth((room + 0.01) / 0.24);
+    // Quick up there, at an even pace within reach, slower and slower just
+    // above the lowest height.
+    const room = s.y - s.lowest, above = smooth((s.y - s.top + 0.06) / 0.34);
+    const want = (SINK + (s.high - SINK) * above) * smooth((room + 0.01) / 0.24);
     s.sink = damp(s.sink, want, 3.2, dt);
     s.y = Math.max(s.y - s.sink * dt, s.lowest);
     if (room < REST) s.atLowest += dt;
@@ -312,7 +310,7 @@ export function createBill({ parent, url, light }) {
     s.centre.x += s.centreV.x * dt; s.centre.z += s.centreV.z * dt;
     // The swing: tilted like a cradle, highest at both ends.
     const grow = smooth(s.since / 1.1);
-    const amp = SWING * grow * (0.82 + 0.3 * drift(s.since, s.seed + 1)) * (0.65 + 0.35 * smooth(room / 0.2));
+    const amp = SWING * grow * (0.82 + 0.3 * drift(s.since, s.seed + 1)) * (0.65 + 0.35 * smooth(room / 0.2)) * (1 + 0.35 * above);
     const yaw = s.swingAngle + 0.5 * drift(s.since * 0.7, s.seed + 2);
     const sn = Math.sin(s.phase), cs = Math.cos(s.phase);
     _d.set(Math.cos(yaw), 0, Math.sin(yaw)); // the way it swings
@@ -349,8 +347,8 @@ export function createBill({ parent, url, light }) {
     if (state.mode === 'none') return;
     dt = Math.min(dt, 1 / 30);
     state.t += dt;
-    if (state.mode === 'fall') fallStep(dt);
-    else if (state.mode === 'blown') blownStep(dt);
+    if (state.mode === 'slip') slipStep(dt);
+    else if (state.mode === 'fall') fallStep(dt);
     else if (state.grip) {
       state.grip(held);
       frameAt(state.u, state.v, held, pose);
@@ -373,6 +371,11 @@ export function createBill({ parent, url, light }) {
       lastV.copy(velocity);
     }
     last.copy(root.position);
+    // Clear of the ceiling the gold goes out, and nothing is cut off any more.
+    if (lamp.burn.value > 0 && state.mode !== 'slip') {
+      lamp.burn.value = Math.max(0, lamp.burn.value - dt / 0.5);
+      if (!lamp.burn.value) lamp.ceiling.value = NONE;
+    }
     // Air on its face rolls it; in a hand its own weight does too.
     _n.copy(Z).applyQuaternion(root.quaternion);
     const air = velocity.dot(_n);
@@ -409,11 +412,11 @@ export function createBill({ parent, url, light }) {
 
   return {
     root, mesh, ready, state, shape, velocity, lamp,
-    fall, launch, hold, update,
+    fall, drop, hold, update,
     get mode() { return state.mode; },
     get visible() { return root.visible; },
     set visible(on) { root.visible = on; },
-    hide() { root.visible = false; state.mode = 'none'; state.grip = null; fresh = true; },
+    hide() { root.visible = false; state.mode = 'none'; state.grip = null; fresh = true; lamp.ceiling.value = NONE; lamp.burn.value = 0; },
     // Puts it somewhere at once.
     place(p, q) { root.position.copy(p); if (q) root.quaternion.copy(q); fresh = true; bake(); root.updateMatrixWorld(true); },
     // Pulled tight, 0..1, and slipping through the fingers: a new place on the

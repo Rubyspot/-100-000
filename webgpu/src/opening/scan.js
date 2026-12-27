@@ -1,9 +1,11 @@
 // Reads the real room for the opening, quickly: is there a wall to open the
-// portal on, and a desk the bill must stay above?
+// portal on, how high is the ceiling the bill comes from, and is there a desk
+// it must stay above?
 //
 // Three sources, whichever the headset gives (all optional):
 // - hit tests: a fan of rays from the eyes, live, without any room setup
-//   (Quest answers them from its depth sensor);
+//   (Quest answers them from its depth sensor), and a few more at the very
+//   place the portal would take;
 // - planes and meshes from the headset's own room setup, if it was ever done;
 //   they come in two or three seconds after the session starts;
 // - virtual surfaces (addVirtual), for the stand-in room where there is no
@@ -15,22 +17,24 @@ import { Matrix4, Quaternion, Vector3 } from 'three/webgpu';
 
 const deg = Math.PI / 180;
 
-// The fan, in degrees from straight ahead: [right, up]. Nine rays spread over
-// the size of the portal on a wall two metres off, four more down for a desk.
+// The fan, in degrees from straight ahead: [right, up]. Eleven rays for the
+// walls before the player, four down for a desk, two up for the ceiling.
 const RAYS = [
   [0, -4], [-17, -4], [17, -4], [0, 9], [-13, 8], [13, 8], [0, -17], [-15, -16], [15, -16],
-  [0, -32], [-18, -40], [18, -40], [0, -54],
+  [0, -32], [-18, -40], [18, -40], [0, -54], [-33, 0], [33, 0], [-9, 38], [9, 47],
 ];
+// The rays that check the portal's place: its middle and round it, in radii.
+const PROBES = [[0, 0], ...[0, 1, 2, 3, 4, 5].map((i) => [0.8 * Math.cos(i * 1.047 + 0.52), 0.8 * Math.sin(i * 1.047 + 0.52)])];
 
-const WALL_MIN = 0.62, WALL_MAX = 4.8;   // how far off a wall can be, metres
-const TURN_MAX = 58 * deg;               // how far to the side of straight ahead
-const SLANT_MAX = 60 * deg;              // how much from the side a wall can be seen
+export const RADIUS = 0.5;               // the portal is always one metre across
+const WALL_MIN = 0.62, WALL_MAX = 3.2;   // how far off a wall can be, metres: further off the portal would look small
+const TURN_MAX = 40 * deg;               // how far to the side of straight ahead: in view as it opens
+const SLANT_MAX = 8 * deg;               // the most it may be off square to the player: nobody sees that
 const FLOOR_GAP = 0.12;                  // the portal keeps this far off the floor
-const RADIUS_MIN = 0.45;
 const OFF_MAX = 0.36;                    // a screen on its bracket stands this far off a wall at most
-// Where the wall is half hidden by a desk or a sofa, the portal goes up and
-// gets smaller: [share of its radius, metres up].
-const LIFTS = [[1, 0], [0.88, 0.09], [0.76, 0.18], [0.66, 0.27], [0.6, 0.38]];
+const HIDDEN_MAX = 0.24;                 // more of it behind furniture, and this is no place for it
+// Where a desk or a sofa hides some of the wall, the portal goes up: metres.
+const LIFTS = [0, 0.08, 0.16, 0.24, 0.32];
 // Places in the disk to look at, in its radius: one in the middle, two rings.
 const DISK = [0, 0, ...[0, 1, 2, 3, 4, 5].flatMap((i) => [0.5 * Math.cos(i * 1.047), 0.5 * Math.sin(i * 1.047)]), ...[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].flatMap((i) => [0.95 * Math.cos(i * 0.6283 + 0.3), 0.95 * Math.sin(i * 0.6283 + 0.3)])];
 
@@ -38,9 +42,6 @@ const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
 const _m = new Matrix4(), _q = new Quaternion(), _s = new Vector3();
 const _p = new Vector3(), _n = new Vector3(), _d = new Vector3(), _v = new Vector3();
-
-// The radius a portal wants at a distance: about a doorway at two metres.
-export const portalRadiusAt = (dist) => clamp(0.32 + 0.24 * dist, 0.50, 1.08);
 
 export function createRoomScan({ toRoom }) {
   // Flat surfaces, by the headset's plane object or a virtual one's name:
@@ -52,6 +53,7 @@ export function createRoomScan({ toRoom }) {
   const points = [];
   const virtual = [];
   let session = null, sources = [], refresh = 0, stamp = 0;
+  const probe = { at: null, normal: null, sources: [], since: 0, dead: false };
   let version = 0; // counts changes in surfaces and meshes, for what draws them
 
   // ---------- reading ----------
@@ -69,9 +71,34 @@ export function createRoomScan({ toRoom }) {
   }
 
   function end() {
+    stopProbe();
     for (const { source } of sources) { try { source.cancel?.(); } catch { /* gone with its session */ } }
     sources = [];
     session = null;
+  }
+
+  // Rays from the eyes to the very place the portal would take: is it wall all
+  // over, and does nothing stand before it? toScene: the reference space.
+  function check(site, eye, ref, time) {
+    if (!session?.requestHitTestSource || typeof XRRay === 'undefined' || !ref || probe.dead) return;
+    if (probe.at && probe.at.distanceTo(site.center) < 0.12 && probe.normal.dot(site.normal) > 0.98) return;
+    stopProbe();
+    probe.at = site.center.clone(); probe.normal = site.normal.clone(); probe.since = time;
+    const s = session, own = probe.sources, back = _m.copy(toRoom).invert().clone();
+    const side = new Vector3(site.normal.z, 0, -site.normal.x), from = eye.clone().applyMatrix4(back);
+    PROBES.forEach(async ([x, y], i) => {
+      const to = site.center.clone().addScaledVector(side, x * RADIUS);
+      to.y += y * RADIUS;
+      const d = to.applyMatrix4(back).sub(from).normalize();
+      try {
+        const source = await s.requestHitTestSource({ space: ref, offsetRay: new XRRay({ x: from.x, y: from.y, z: from.z, w: 1 }, { x: d.x, y: d.y, z: d.z, w: 0 }) });
+        if (session === s && probe.sources === own) own.push({ source, ray: 100 + i }); else source.cancel?.();
+      } catch { probe.dead = true; /* this headset has none that stand still, or no more of them */ }
+    });
+  }
+  function stopProbe() {
+    for (const { source } of probe.sources) { try { source.cancel?.(); } catch { /* gone with its session */ } }
+    probe.sources = []; probe.at = null;
   }
 
   // Hits closer than this to an older one of the same ray replace it.
@@ -158,7 +185,7 @@ export function createRoomScan({ toRoom }) {
         refresh = time + 0.2;
         try { readPlanes(frame, ref); readMeshes(frame, ref); } catch { /* a surface that just went away */ }
       }
-      for (const { source, ray } of sources) {
+      for (const { source, ray } of probe.sources.length ? [...sources, ...probe.sources] : sources) {
         let hit = null;
         try { hit = frame.getHitTestResults(source)[0]?.getPose(ref); } catch { /* cancelled under us */ }
         if (!hit) continue;
@@ -211,32 +238,19 @@ export function createRoomScan({ toRoom }) {
 
   // ---------- a wall for the portal ----------
 
-  // Scores a disk on a wall by where it is seen: straight ahead, about two
-  // metres off, not from the side, big. null if it can't be there.
-  function rate(center, normal, radius, eye, ahead) {
-    _d.subVectors(center, eye).setY(0);
-    const dist = _d.length();
-    if (dist < WALL_MIN || dist > WALL_MAX) return null;
-    _d.divideScalar(dist);
-    const turn = Math.acos(clamp(_d.dot(ahead), -1, 1));
-    const slant = Math.acos(clamp(-_d.dot(normal), -1, 1));
-    if (turn > TURN_MAX || slant > SLANT_MAX) return null;
-    const cost = turn / TURN_MAX + 0.55 * (slant / SLANT_MAX) ** 2 + 0.35 * Math.abs(dist - 2) / 2 - 0.8 * Math.min(radius, 0.92);
-    return { center, normal, radius, dist, turn, cost };
-  }
-
-  // How the live hits agree with a disk on a wall: the share of the rays
-  // that go through it and end on it, short of it or beyond it.
-  function support(site, eye) {
+  // How the live hits agree with a disk on a wall: how many of the rays that
+  // go through it (or `wide` times as large a one) end on the wall, short of
+  // it or beyond it.
+  function support(site, eye, wide = 1.05) {
     let on = 0, near = 0, far = 0;
     for (const { p, n } of points) {
       _d.subVectors(p, eye);
       const down = _d.dot(site.normal);
       if (down > -1e-3) continue; // looks away from this wall
       const k = _v.subVectors(site.center, eye).dot(site.normal) / down; // 1: the hit is on the wall's plane
-      if (_v.copy(eye).addScaledVector(_d, k).distanceTo(site.center) > site.radius * 1.05) continue;
+      if (_v.copy(eye).addScaledVector(_d, k).distanceTo(site.center) > RADIUS * wide) continue;
       const gap = _v.subVectors(p, site.center).dot(site.normal); // toward the player
-      if (gap < 0.1 && gap > -0.1 - (site.out || 0)) { if (Math.abs(n.y) < 0.5) on++; } else if (gap > 0) near++; else far++;
+      if (gap < 0.1 && gap > -0.1 - site.out) { if (Math.abs(n.y) < 0.5) on++; } else if (gap > 0) near++; else far++;
     }
     return { on, near, far, all: on + near + far };
   }
@@ -249,14 +263,14 @@ export function createRoomScan({ toRoom }) {
     blocks.length = 0;
     for (const o of surfaces.values()) {
       if (!(o.kind === 'desk' || o.kind === 'thing') || Math.abs(o.normal.y) < 0.8 || o.area < 0.05) continue;
-      if (o.center.y < site.center.y - site.radius) continue;
+      if (o.center.y < site.center.y - RADIUS) continue;
       o.inverse ||= o.matrix.clone().invert();
       blocks.push(o);
     }
     let behind = 0;
     const count = DISK.length / 2, side = _s.set(site.normal.z, 0, -site.normal.x);
     if (blocks.length) for (let i = 0; i < DISK.length; i += 2) {
-      const x = DISK[i] * site.radius, y = DISK[i + 1] * site.radius;
+      const x = DISK[i] * RADIUS, y = DISK[i + 1] * RADIUS;
       _d.copy(site.center).addScaledVector(side, x); _d.y += y;
       _d.sub(eye);
       let shut = false;
@@ -285,7 +299,7 @@ export function createRoomScan({ toRoom }) {
       _d.subVectors(p, eye);
       const down = _d.dot(site.normal);
       if (down > -1e-3) continue;
-      if (_p.copy(eye).addScaledVector(_d, _v.subVectors(site.center, eye).dot(site.normal) / down).distanceTo(site.center) > site.radius * 1.05) continue;
+      if (_p.copy(eye).addScaledVector(_d, _v.subVectors(site.center, eye).dot(site.normal) / down).distanceTo(site.center) > RADIUS * 1.05) continue;
       hits++; out = Math.max(out, gap);
     }
     if (hits < 3) out = 0;
@@ -293,82 +307,82 @@ export function createRoomScan({ toRoom }) {
       if (o.kind !== 'thing' || Math.abs(o.normal.dot(site.normal)) < 0.9) continue;
       _d.subVectors(o.center, site.center);
       const gap = _d.dot(site.normal);
-      if (gap > 0.02 && gap < OFF_MAX && _d.addScaledVector(site.normal, -gap).length() < site.radius + Math.sqrt(o.area) / 2) out = Math.max(out, gap);
+      if (gap > 0.02 && gap < OFF_MAX && _d.addScaledVector(site.normal, -gap).length() < RADIUS + Math.sqrt(o.area) / 2) out = Math.max(out, gap);
     }
     return out && out + 0.015;
   }
-  // The best size and height for a site: clear of the furniture before it, and
-  // in front of a screen on the wall. room(y): how big a disk the wall takes there.
-  function settle(site, eye, room) {
-    const { radius, center, cost } = site;
-    let best = null, least = Infinity;
-    const off = standOff(site, eye);
-    for (const out of off && site.dist - off > WALL_MIN ? [0, off] : [0]) for (const [share, up] of LIFTS) {
-      const dist = site.dist - out, r = Math.max(RADIUS_MIN, Math.min(radius, portalRadiusAt(dist)) * share), y = center.y + up;
-      if (room && room(y) < r) continue;
-      const it = { ...site, out, dist, radius: r, center: center.clone().setY(y).addScaledVector(site.normal, out) };
-      it.hidden = hidden(it, eye);
-      it.cost = cost + 0.8 * Math.max(0, Math.min(radius, 0.92) - r) + 0.5 * up + 0.9 * out + 1.6 * Math.max(0, it.hidden - 0.04);
-      if (it.cost < least) { least = it.cost; best = it; }
-      if (it.hidden < 0.05 || r === RADIUS_MIN) break;
+  // Is it over a door, a window, a screen or a picture?
+  function covers({ center, normal }) {
+    for (const o of surfaces.values()) {
+      if (!(o.kind === 'gap' || o.kind === 'thing') || Math.abs(o.normal.dot(normal)) < 0.9) continue;
+      const depth = Math.abs(_d.subVectors(o.center, center).dot(normal)), reach = RADIUS + Math.sqrt(o.area) / 2;
+      if (depth < 0.35 && Math.hypot(_d.x, _d.z) < reach && Math.abs(_d.y) < reach) return true;
+    }
+    return false;
+  }
+
+  // The place on one wall from which the portal faces the player squarely: the
+  // point nearest to them, where the line from their eyes meets the wall at a
+  // right angle. Something in the way there: up a little, or to the side by as
+  // much as nobody sees. wall: { normal (to the player), at (any point of it),
+  // free(u, y) (how far the wall goes on round a point u along it from the
+  // nearest one, metres), source }.
+  function placeOn(wall, eye, ahead) {
+    const { normal } = wall, away = _d.subVectors(eye, wall.at).dot(normal);
+    const turn = Math.acos(clamp(-ahead.dot(normal), -1, 1));
+    if (away < WALL_MIN || away > WALL_MAX || turn > TURN_MAX) return null;
+    const side = new Vector3(normal.z, 0, -normal.x), low = Math.max(eye.y - 0.12, RADIUS + FLOOR_GAP);
+    const spots = [];
+    for (let i = -4; i <= 4; i++) for (const up of LIFTS) {
+      const slant = (i / 4) * SLANT_MAX, u = Math.tan(slant) * away, y = low + up;
+      if (wall.free(u, y) < RADIUS + 0.02) continue;
+      const center = eye.clone().addScaledVector(normal, -away).addScaledVector(side, u).setY(y);
+      spots.push({ center, normal, radius: RADIUS, dist: away, turn, slant: Math.abs(slant), out: 0, source: wall.source,
+        cost: 0.5 * (turn / TURN_MAX) ** 2 + 0.35 * Math.abs(away - 1.7) / 1.5 + 0.35 * (i / 4) ** 2 + up });
+    }
+    spots.sort((a, b) => a.cost - b.cost);
+    let best = null;
+    for (const spot of spots) {
+      if (best && spot.cost >= best.cost) break; // the rest can't be better
+      const off = standOff(spot, eye);
+      for (const out of off && away - off > WALL_MIN ? [0, off] : [0]) {
+        const it = { ...spot, out, dist: away - out, center: spot.center.clone().addScaledVector(normal, out) };
+        it.hidden = hidden(it, eye);
+        if (it.hidden > HIDDEN_MAX) continue;
+        it.cost += 0.9 * out + 1.6 * Math.max(0, it.hidden - 0.04) + (covers(it) ? 0.5 : 0);
+        if (!best || it.cost < best.cost) best = it;
+      }
     }
     return best;
   }
 
-  // Walls the headset knows: slide a disk along each and take the best spot.
-  function wallsFromPlanes(eye, ahead) {
-    const out = [], right = new Vector3(), up = new Vector3(0, 1, 0), c = new Vector3();
-    const flats = [...surfaces.values()];
-    for (const wall of flats) {
+  // Walls the headset knows.
+  function wallsFromPlanes(eye) {
+    const out = [];
+    for (const wall of surfaces.values()) {
       if (wall.kind !== 'wall' || wall.area < 0.8 || Math.abs(wall.normal.y) > 0.25) continue;
       const normal = wall.normal.clone().setY(0).normalize();
       if (_d.subVectors(eye, wall.center).dot(normal) < 0) normal.negate(); // it faces the player
-      right.crossVectors(up, normal);
-      // Its outline in its own upright coordinates: along the wall, and height.
+      // Its outline in its own upright coordinates: along the wall from the
+      // point nearest to the player, and height.
       const outline = [];
-      let lo = Infinity, hi = -Infinity;
       for (let i = 0; i < wall.polygon.length; i += 2) {
-        c.set(wall.polygon[i], 0, wall.polygon[i + 1]).applyMatrix4(wall.matrix);
-        const u = _d.subVectors(c, wall.center).dot(right);
-        outline.push(u, c.y);
-        lo = Math.min(lo, u); hi = Math.max(hi, u);
+        _v.set(wall.polygon[i], 0, wall.polygon[i + 1]).applyMatrix4(wall.matrix);
+        outline.push((_v.x - eye.x) * normal.z - (_v.z - eye.z) * normal.x, _v.y);
       }
-      for (let u = lo + 0.5; u <= hi - 0.5 + 1e-6; u += 0.08) {
-        const flat = _v.copy(wall.center).addScaledVector(right, u).setY(0).distanceTo(_d.copy(eye).setY(0));
-        let radius = portalRadiusAt(flat);
-        // As high as the eyes, almost; lower or smaller where the wall ends.
-        let y = Math.max(eye.y - 0.12, radius + FLOOR_GAP);
-        for (let k = 0; k < 4; k++) {
-          const room = edgeDistance(outline, u, y) - 0.05;
-          if (room >= radius) break;
-          radius = Math.max(RADIUS_MIN, room);
-          y = clamp(eye.y - 0.12, radius + FLOOR_GAP, eye.y + 0.2);
-        }
-        if (edgeDistance(outline, u, y) < radius) continue;
-        c.copy(wall.center).addScaledVector(right, u).setY(y);
-        const site = rate(c.clone(), normal.clone(), radius, eye, ahead);
-        if (!site) continue;
-        // Not over a door, a window, a screen or a picture, if there's a choice.
-        for (const o of flats) {
-          if (o === wall || !(o.kind === 'gap' || o.kind === 'thing') || Math.abs(o.normal.dot(normal)) < 0.9) continue;
-          const depth = Math.abs(_d.subVectors(o.center, c).dot(normal));
-          if (depth < 0.35 && Math.abs(_d.dot(right)) < radius + Math.sqrt(o.area) / 2 && Math.abs(_d.y) < radius + Math.sqrt(o.area) / 2) site.cost += 0.5;
-        }
-        site.source = wall.virtual ? 'stand-in' : 'room setup';
-        site.room = (h) => edgeDistance(outline, u, h);
-        out.push(site);
-      }
+      out.push({ normal, at: wall.center, free: (u, y) => edgeDistance(outline, u, y), source: wall.virtual ? 'stand-in' : 'room setup' });
     }
     return out;
   }
 
   // A wall seen by the rays alone: the upright plane most hits agree on.
-  function wallFromHits(eye, ahead) {
+  function wallFromHits(eye) {
     const up = points.filter(({ n }) => Math.abs(n.y) < 0.35);
     if (up.length < 6) return null;
     let best = null, most = 0;
-    const flat = (n, out) => out.copy(n).setY(0).normalize();
-    for (const a of up) {
+    const flat = (n, out) => out.copy(n).setY(0).normalize(), every = Math.ceil(up.length / 80);
+    for (let i = 0; i < up.length; i += every) {
+      const a = up[i];
       flat(a.n, _n);
       const d = a.p.dot(_n);
       const rays = new Set();
@@ -390,44 +404,57 @@ export function createRoomScan({ toRoom }) {
     const right = new Vector3(Math.cos(along), 0, Math.sin(along));
     const normal = own.reduce((s, b) => s.add(flat(b.n, _v)), new Vector3()).normalize();
     const span = own.map(({ p }) => _d.subVectors(p, mean).dot(right));
-    const lo = Math.min(...span), hi = Math.max(...span);
-    if (hi - lo > 0.45) {
+    if (Math.max(...span) - Math.min(...span) > 0.45) {
       const n = new Vector3(-right.z, 0, right.x);
       if (n.dot(normal) < 0) n.negate();
       if (n.dot(normal) > 0.85) normal.copy(n);
     }
     if (_d.subVectors(eye, mean).dot(normal) < 0) normal.negate();
-    right.set(normal.z, 0, -normal.x);
-    // Where the player looks at it, but not past what was seen of it.
-    const toward = -ahead.dot(normal);
-    const dist = _d.subVectors(eye, mean).dot(normal);
-    const look = toward > 0.3 ? _p.copy(eye).addScaledVector(ahead, dist / toward) : _p.copy(eye).addScaledVector(normal, -dist);
-    const us = own.map(({ p }) => _d.subVectors(p, mean).dot(right));
-    const u = clamp(_d.subVectors(look, mean).dot(right), Math.min(...us) + 0.12, Math.max(...us) - 0.12);
-    const radius = Math.min(0.8, portalRadiusAt(dist / Math.max(0.4, toward)));
-    const center = mean.clone().addScaledVector(right, Number.isFinite(u) ? u : 0);
-    center.y = Math.max(eye.y - 0.12, radius + FLOOR_GAP);
-    const rough = rate(center, normal, radius, eye, ahead);
-    const site = rough && settle(rough, eye);
+    return { normal, at: mean, free: () => Infinity, source: 'rays' };
+  }
+
+  // The place for the portal: { center, normal, radius, dist, source, sure }, or
+  // null where there's no free wall. eye: Vector3; ahead: level unit vector.
+  // sure: enough was seen of that very place; a wall out of the headset's room
+  // setup always is.
+  function pickWall(eye, ahead) {
+    let best = null;
+    for (const wall of wallsFromPlanes(eye)) {
+      const site = placeOn(wall, eye, ahead);
+      if (site && (!best || site.cost < best.cost)) best = site;
+    }
+    if (best) { best.sure = true; return best; }
+    const wall = wallFromHits(eye);
+    const site = wall && placeOn(wall, eye, ahead);
     if (!site) return null;
     const s = support(site, eye);
-    if (s.on < 4 || site.hidden > 0.3) return null;
-    site.source = 'rays';
+    // No rays to the place itself: what the fan saw round it has to do.
     site.seen = s.on;
+    site.sure = s.on >= 4 || (probe.dead && support(site, eye, 1.7).on >= 6);
     return site;
   }
 
-  // The place for the portal: { center, normal, radius, dist, source }, or
-  // null where there's no free wall. eye: Vector3; ahead: level unit vector.
-  function pickWall(eye, ahead) {
-    const known = wallsFromPlanes(eye, ahead).sort((a, b) => a.cost - b.cost);
-    let best = null;
-    for (let i = 0; i < known.length && i < 90; i++) {
-      if (best && known[i].cost >= best.cost) break; // the rest can't be better
-      const site = settle(known[i], eye, known[i].room);
-      if (site && site.hidden <= 0.35 && (!best || site.cost < best.cost)) best = site;
+  // How high the ceiling is over a point: metres, or null if nothing tells.
+  function pickCeiling(eye, over) {
+    let best = null, off = 1.5;
+    for (const s of surfaces.values()) {
+      if (s.kind !== 'ceiling' || Math.abs(s.normal.y) < 0.9 || s.area < 0.5 || s.center.y < eye.y + 0.3) continue;
+      if (s.normal.y > 0 && !/ceiling/i.test(s.label)) continue; // the top of a wardrobe
+      const inv = s.inverse || (s.inverse = s.matrix.clone().invert());
+      _p.copy(over).setY(s.center.y).applyMatrix4(inv);
+      const d = inside(s.polygon, _p.x, _p.z) ? 0 : -edgeDistance(s.polygon, _p.x, _p.z);
+      if (d < off || (d === off && s.center.y < best)) { off = d; best = s.center.y; }
     }
-    return best || wallFromHits(eye, ahead);
+    if (best !== null) return best;
+    // By the rays: the height that half of them are under. A lamp is lower.
+    const high = points.filter(({ p, n }) => n.y < -0.8 && p.y > eye.y + 0.3).map(({ p }) => p.y).sort((a, b) => a - b);
+    if (high.length >= 2) return high[Math.floor(high.length / 2)];
+    // Walls out of a room setup reach up to it.
+    for (const s of surfaces.values()) {
+      if (s.kind !== 'wall' || s.area < 0.8) continue;
+      for (let i = 0; i < s.polygon.length; i += 2) best = Math.max(best ?? 0, _p.set(s.polygon[i], 0, s.polygon[i + 1]).applyMatrix4(s.matrix).y);
+    }
+    return best > eye.y + 0.3 ? best : null;
   }
 
   // The desk in front of the player: { y, center, normal, polygon? }, or null.
@@ -457,7 +484,9 @@ export function createRoomScan({ toRoom }) {
   }
 
   return {
-    surfaces, meshes, points, begin, end, update, addVirtual, addMesh, pickWall, pickDesk,
+    surfaces, meshes, points, begin, end, update, addVirtual, addMesh, pickWall, pickDesk, pickCeiling, check, stopProbe,
+    // How long the rays have been on the portal's place (s), -1: no such rays.
+    checked: (time) => (probe.dead || !probe.at ? -1 : time - probe.since),
     get version() { return version; },
     get rays() { return sources.length || (virtual.length ? RAYS.length : 0); },
     // Has the headset's own room setup come in?

@@ -1,8 +1,9 @@
 // What the opening draws on the real room's own surfaces: the scan's golden
 // ripple running out over the floor, the walls and the furniture, small rings
-// where the scan touched something, the portal's light, and the soft shadows
-// of the gull and the bill. The floor is always there (the headset knows its
-// height); the rest comes from scan.js as the headset finds it.
+// where the scan touched something, the portal's light, the soft shadows of
+// the gull and the bill, and the glow where the bill comes through the
+// ceiling. The floor is always there (the headset knows its height); the rest
+// comes from scan.js as the headset finds it.
 //
 // All geometry is in the opening's space (metres, y up, floor at 0).
 import * as THREE from 'three/webgpu';
@@ -10,7 +11,7 @@ import {
   Fn, If, abs, atan, clamp, cos, cross, dFdx, dFdy, dot, exp, float, floor, fract, hash, instanceIndex, instancedBufferAttribute,
   fwidth, length, max, min, mix, normalize, positionGeometry, pow, select, sin, smoothstep, step, uniform, uniformArray, varying, vec2, vec3, vec4,
 } from 'three/tsl';
-import { GLOW, GOLD, PINK, WHITE_HOT, glowOut } from './portal.js';
+import { GLOW, GOLD, PINK, WHITE_HOT, glowOut, lightOut } from './portal.js';
 
 const MARKS = 160;      // rings at most
 const SHADOWS = 4;
@@ -243,7 +244,7 @@ export function createSurfaces({ parent, portal }) {
   // ---------- shadows ----------
 
   const shadowAt = Array.from({ length: SHADOWS }, () => new THREE.Vector4(0, -10, 0, 0.1)); // centre, radius
-  const shadowDark = Array.from({ length: SHADOWS }, () => new THREE.Vector4());             // strength, long, cos, sin
+  const shadowDark = Array.from({ length: SHADOWS }, () => new THREE.Vector4());             // strength (under 0: light), long, cos, sin
   const shadowMaterial = new THREE.MeshBasicNodeMaterial({ ...GLOW, side: THREE.DoubleSide });
   {
     const a = uniformArray(shadowAt, 'vec4').element(instanceIndex), b = uniformArray(shadowDark, 'vec4').element(instanceIndex);
@@ -251,8 +252,9 @@ export function createSurfaces({ parent, portal }) {
     const lx = q.x.mul(a.w).mul(b.y), lz = q.y.mul(a.w);
     shadowMaterial.positionNode = vec3(a.x.add(lx.mul(b.z)).sub(lz.mul(b.w)), a.y, a.z.add(lx.mul(b.w)).add(lz.mul(b.z)));
     const r = varying(q, 'vShadow'), dark = varying(b.x, 'vShadowDark');
-    const k = clamp(float(1).sub(length(r)), 0, 1);
-    shadowMaterial.colorNode = vec4(vec3(0), k.mul(k).mul(float(3).sub(k.mul(2))).mul(dark));
+    const k = clamp(float(1).sub(length(r)), 0, 1), soft = k.mul(k).mul(float(3).sub(k.mul(2))).toVar();
+    const light = soft.mul(max(dark.negate(), 0));
+    shadowMaterial.colorNode = lightOut(mix(vec3(1.0, 0.45, 0.10), GOLD, soft).mul(light), soft.mul(max(dark, 0)).add(light.mul(0.35)));
   }
   const shadowMesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), shadowMaterial);
   shadowMesh.count = SHADOWS;
@@ -273,6 +275,13 @@ export function createSurfaces({ parent, portal }) {
       const dark = strength * Math.min(1, (size * size * 1.3) / (radius * radius)) ;
       shadowAt[shadows].set(at.x, y + 0.004, at.z, radius);
       shadowDark[shadows].set(dark, 1 + (long - 1) * (size / radius), Math.cos(angle), Math.sin(angle));
+      shadows++;
+    },
+    // A soft gold light on the ceiling at `at`, instead of a shadow.
+    glow(at, radius, level) {
+      if (shadows >= SHADOWS || level < 0.004) return;
+      shadowAt[shadows].set(at.x, at.y - 0.004, at.z, radius);
+      shadowDark[shadows].set(-level, 1, 1, 0);
       shadows++;
     },
     // Call before the frame's shadows are given.

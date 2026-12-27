@@ -134,6 +134,7 @@ export function createQuietRoom({ parent, portal, renderer, assets }) {
     add('left', 'wall', -HALF.x, HIGH / 2, mid, 0, -Math.PI / 2, HIGH, deep);
     add('right', 'wall', HALF.x, HIGH / 2, mid, 0, Math.PI / 2, HIGH, deep);
     add('floor', 'floor', 0, 0, mid, 0, 0, HALF.x * 2, deep);
+    add('ceiling', 'ceiling', 0, HIGH, mid, Math.PI, 0, HALF.x * 2, deep, false);
     // What stands before the walls; the ripple runs over the real shapes.
     add('window', 'window', 1.87, 1.28, -WALL + 0.03, Math.PI / 2, 0, 1.40, 2.56, false);
     add('print', 'wall art', -HALF.x + 0.03, 1.58, 0.10, 0, -Math.PI / 2, 0.90, 0.65, false);

@@ -3,12 +3,14 @@
 //
 //   1. The scan: a golden ripple runs out over the real floor, walls and
 //      furniture while the headset looks for a free wall and the desk.
-//   2. The portal: a spark, a spiral of sparks, and the hole opens behind it:
-//      on the wall, or 70 cm in front of the player where there is none.
-//   3. The gull lands on its rim with a $100 bill in its beak, and a gust
-//      takes the bill: "catch! catch!"
-//   4. The bill whirls over to the player and falls slowly, half a metre in
-//      front of the face, never lower than the belly or the desk.
+//   2. The portal: a spark, a spiral of sparks, and the hole opens behind it,
+//      one metre across and squarely facing the player: on the wall, or 70 cm
+//      in front of them where there is none.
+//   3. As soon as it is open the gull is there: it lands on the rim, looks at
+//      the player, then up to the ceiling.
+//   4. A $100 bill comes through the ceiling and falls: "catch! catch!" It
+//      glides over to half a metre in front of the face and sinks slowly from
+//      there, never lower than the belly or the desk.
 //   5. The player catches it. The gull flies over, clicks its beak and pulls
 //      it out of the fingers. (Not caught: the gull picks it out of the air.)
 //   6. It turns round, flies home through the portal, and the player follows.
@@ -19,7 +21,7 @@
 // there is no passthrough) goes along with the rig then, as the real room does.
 import * as THREE from 'three/webgpu';
 import { uniform } from 'three/tsl';
-import { createRoomScan } from './scan.js';
+import { RADIUS, createRoomScan } from './scan.js';
 import { createPortal, PORTAL_OPEN_SEC } from './portal.js';
 import { createSurfaces } from './surfaces.js';
 import { createBill } from './bill.js';
@@ -41,20 +43,23 @@ const SCAN_SURE = 2.3;       // a wall seen by the rays alone
 const SCAN_MAX = 3.1;        // no wall by now: the portal opens in the air
 const WAVE_SPEED = 3.3;      // m/s, the ripple
 const GATHER_SEC = 0.42;     // the scan's marks run together into the spark
+const CHECK_SEC = 0.3;       // the rays look at the portal's very place this long
 const AIR_DIST = 0.70;       // m from the eyes to a portal in the air (Ilia: 70 cm)
-const AIR_RADIUS = 0.53;
-const GULL_LANDS = 2.65;     // s after the spark, the gull is on the rim
-const DROP_AFTER = 0.55;     // s after it lands
+const GULL_LANDS = 2.0;      // s after the spark, the gull is on the rim: the hole has just opened
+const GULL_LOOKS_UP = 0.45;  // s after it lands: something is coming
+const BILL_AFTER = 0.80;     // s after it lands: the bill comes through the ceiling
+const CEILING = 2.5;         // m, where nothing tells how high it is
+const HEADROOM = 0.75, HIGHEST = 1.8; // m above the eyes, the least and the most the bill falls from
+const AHEAD_MAX = 1.5;       // m in front of the player, the furthest it comes through the ceiling
 const CATCH_DIST = 0.50;     // m from the eyes to the falling bill (Ilia: around 50 cm)
-const TOP = 0.27;            // m above the eyes, where the bill starts to fall (28 degrees up: in every headset's view)
+const TOP = 0.27;            // m above the eyes: from here on it sinks slowly (28 degrees up: in every headset's view)
 const BELLY = 0.50;          // m below the eyes: never lower
 const OVER_DESK = 0.12;      // m above the desk: never lower
 const FETCH_AFTER = 0.6;     // s the player has the bill before the gull sets off
 const FLIGHT_AFTER = 0.95;   // s after the gull took it
 const FAST = 0.9, SLOW = 0.32; // m/s: over the room to the portal, and through it
 const BEYOND = 1.35;         // m the flight goes on past the portal
-const OPEN_AHEAD = 0.3;      // m before the portal's plane, the world opens all round
-const WIDE = 1.35;           // the portal's radius when the player goes through
+const OPEN_AHEAD = 0.25;     // m before the portal's plane, the world opens all round: its rim is out of view by then
 
 const clamp = THREE.MathUtils.clamp;
 const smooth = (x) => { const k = clamp(x, 0, 1); return k * k * (3 - 2 * k); };
@@ -125,9 +130,10 @@ export function createOpening(ctx) {
     phase: 'idle', t: 0, at: 0, started: 0, wave: 0, next: 0, ticks: 0, marked: 0,
     site: null, onWall: false, lit: 0, landed: 0, dropped: 0, called: 0, caught: 0, taken: 0, flying: 0, entered: 0,
     dim: 0, dimTo: 0, lowest: 1, desk: null, grounded: null, deskAt: 0, passthrough: true, warm: 0, paper: 0, swing: 0,
-    holder: null, missed: false, told: false, rushed: false,
+    holder: null, missed: false, told: false, rushed: false, looked: false,
   };
-  const column = new THREE.Vector3(), columnV = new THREE.Vector3();
+  const column = new THREE.Vector3();   // where the bill comes down
+  const above = new THREE.Vector3();    // where it came through the ceiling
   const go = (phase) => { s.phase = phase; s.at = s.t; };
   // The gull speaks up from far away, so its words carry over the sparks.
   const say = (words, level = 1) => gull.say(words, { level: level * clamp(bird.pos.distanceTo(player.eye) / 1.1, 1, 2.4) });
@@ -176,30 +182,36 @@ export function createOpening(ctx) {
         sounds.play('tick', { at: point.p, gain: 0.10 + 0.06 * Math.random(), rate: 0.75 + 0.6 * Math.random() });
       }
     }
-    if (s.phase !== 'scan' || k < SCAN_MIN || s.t < s.next) return;
+    if (s.phase !== 'scan' || k < 0.5 || s.t < s.next) return;
     s.next = s.t + 0.15;
-    // Is there a wall?
+    // Is there a wall? What looks like one is looked at more closely.
     let site = null;
-    if (ctx.options?.wall === false) return choose(null); // for tests: as if there were none
-    try { site = scan.pickWall(player.eye, player.ahead); } catch (err) { console.warn('Reading the room failed:', err); }
-    if (site && site.source === 'rays' && k < SCAN_SURE && site.seen < 14) site = null;
-    if (!site && k < SCAN_MAX) return;
-    choose(site);
+    if (ctx.options?.wall !== false) { // false, for tests: as if there were none
+      try {
+        site = scan.pickWall(player.eye, player.ahead);
+        if (site) scan.check(site, player.eye, f.ref, s.t);
+      } catch (err) { console.warn('Reading the room failed:', err); }
+    } else if (k >= SCAN_MIN) return choose(null);
+    if (k < SCAN_MIN) return;
+    const checked = scan.checked(s.t);
+    const sure = site?.sure && (checked < 0 || checked > CHECK_SEC) && (site.source !== 'rays' || k > SCAN_SURE || site.seen > 9);
+    if (sure || k > SCAN_MAX) choose(site?.sure ? site : null);
   }
 
   // The portal's place is settled: the marks run together there.
   function choose(site) {
     s.onWall = !!site;
+    findDesk(true);
     if (!site) {
-      const radius = AIR_RADIUS, center = player.eye.clone().addScaledVector(player.ahead, AIR_DIST);
-      center.y = Math.max(player.eye.y - 0.10, radius + 0.12);
-      site = { center, normal: player.ahead.clone().negate(), radius, dist: AIR_DIST, source: 'air' };
+      // In the air, straight ahead, clear of the desk they sit at.
+      const center = player.eye.clone().addScaledVector(player.ahead, AIR_DIST);
+      center.y = clamp((s.desk?.y ?? 0) + RADIUS + 0.04, Math.max(player.eye.y - 0.10, RADIUS + 0.12), player.eye.y + 0.22);
+      site = { center, normal: player.ahead.clone().negate(), radius: RADIUS, dist: AIR_DIST, source: 'air' };
     }
     s.site = site;
     player.forward.subVectors(site.center, player.eye).setY(0).normalize();
     entry.position.copy(site.center).setY(0);
     entry.quaternion.setFromAxisAngle(UP, Math.atan2(-player.forward.x, -player.forward.z));
-    findDesk(true);
     portal.uniforms.center.value.copy(site.center);
     portal.uniforms.normal.value.copy(site.normal);
     portal.uniforms.right.value.crossVectors(UP, site.normal).normalize();
@@ -236,6 +248,7 @@ export function createOpening(ctx) {
   // ---------- 2. the portal ----------
 
   function light() {
+    scan.end(); // no more rays: all of the headset's time is the portal's now
     surfaces.setWave(0, 0);
     portal.open(s.site, s.t, { onWall: s.onWall });
     findDesk(true);
@@ -255,7 +268,7 @@ export function createOpening(ctx) {
   // ---------- 3 to 5. the gull and the bill ----------
 
   const events = {
-    onLand() { s.landed = s.t; sounds.play('paper1', { at: bird.pos, gain: 0.4 }); },
+    onLand() { s.landed = s.t; portal.kick(s.t); },
     onClick() {},
     onSnap(fromHand) {
       if (fromHand) sounds.play('tug1', { at: bill.root.position, gain: 0.8 });
@@ -275,28 +288,45 @@ export function createOpening(ctx) {
     onGone() {},
   };
 
+  // On the rim: a look at the player, then up to where the bill will come.
+  function runRim(f) {
+    if (since(s.landed) < GULL_LOOKS_UP) return bird.watch(player.eye);
+    if (!s.looked) { s.looked = true; findCeiling(f); say('call'); }
+    bird.watch(above);
+    if (since(s.landed) > BILL_AFTER) drop();
+  }
+
+  // Where the bill comes through the ceiling: before the portal, so far from
+  // the player that they see it without looking straight up; on a flat screen,
+  // where nobody can look up, just inside the picture.
+  function findCeiling(f) {
+    const { eye, forward } = player;
+    const slope = f.session ? 1.5 : 1 / Math.tan(Math.max(20, camera.fov / 2 - 5) * (Math.PI / 180)), most = f.session ? AHEAD_MAX : 9;
+    _b.crossVectors(forward, UP).multiplyScalar(Math.random() < 0.5 ? 0.14 : -0.14);
+    const put = (high) => {
+      const far = Math.min(most, _a.subVectors(portal.place.center, eye).dot(forward) - (s.onWall ? 0.3 : 0.1));
+      above.copy(eye).addScaledVector(forward, Math.max(CATCH_DIST, Math.min(far, (high - eye.y) * slope))).add(_b).setY(high);
+    };
+    put(Math.max(CEILING, eye.y + HEADROOM));
+    let high = null;
+    try { high = scan.pickCeiling(eye, above); } catch { /* as if nothing told */ }
+    if (high !== null) put(Math.min(high, eye.y + HIGHEST));
+  }
+
   function drop() {
-    // Out of the beak and over to the player: the gust comes out of the portal.
     s.dropped = s.t;
-    bird.drop();
     column.copy(player.eye).addScaledVector(player.forward, CATCH_DIST);
-    columnV.set(0, 0, 0);
     findDesk(true);
-    _a.copy(column).setY(player.eye.y + TOP);
-    const from = bill.root.position, far = _a.distanceTo(from);
-    // Off toward the player and up.
-    _b.subVectors(_a, from).setY(0).normalize().multiplyScalar(0.8 + 0.25 * far); _b.y = 1.15;
     // A note swings across its length: slantwise to the player, so that both
     // the swing and its face show. Its top edge is the far one, so it comes
     // down the right way up for the player.
     const slant = 0.75 + 0.25 * Math.random();
     s.swing = Math.atan2(player.forward.x, -player.forward.z) + (Math.random() < 0.5 ? slant + Math.PI : -slant);
-    bill.swing(s.swing, _c.subVectors(player.eye, column), player.eye.y);
-    bill.launch({ to: _a, seconds: clamp(0.75 + far / 2.6, 1.15, 2.0), speed: _b, column, lowest: s.lowest, side: Math.random() < 0.5 ? 1 : -1 });
-    portal.kick(s.t);
-    sounds.play('gust', { at: from, gain: 0.6 });
-    say('catch');
-    s.called = s.t;
+    bill.swing(s.swing, _c.subVectors(player.eye, above), player.eye.y);
+    bill.drop({ from: above, column: above, top: player.eye.y + TOP, lowest: s.lowest });
+    sounds.play('bright', { at: above, gain: 0.4, rate: 0.84 });
+    sounds.play('paper2', { at: above, gain: 0.7, rate: 0.85, delay: 0.25 });
+    s.called = 0;
     s.dimTo = 0.16;
     go('fall');
   }
@@ -307,9 +337,11 @@ export function createOpening(ctx) {
     _a.copy(player.eye).addScaledVector(player.forward, CATCH_DIST).sub(column).setY(0);
     const off = _a.length();
     if (off > 0.03) column.addScaledVector(_a, (Math.min(off, 0.15) * dt) / off);
-    bill.column = column;
+    // It glides over there on its way down.
+    const { y } = bill.state, top = player.eye.y + TOP;
+    bill.column = s.caught ? column : _b.lerpVectors(above, column, smooth((above.y - y) / Math.max(0.1, above.y - top)));
     bill.lowest = s.lowest;
-    bird.watch(bill.root.position);
+    bird?.watch(bill.root.position);
     // A hand close by: the paper's edge catches the light, and the air of it.
     const near = grab.nearest(bill.root.position);
     bill.lamp.hint.value = damp(bill.lamp.hint.value, smooth((0.24 - near) / 0.14), 9, dt);
@@ -322,20 +354,23 @@ export function createOpening(ctx) {
         sounds.play(`paper${1 + Math.floor(Math.random() * 3)}`, { at: bill.root.position, gain: 0.5 + 0.2 * Math.random(), rate: 0.9 + 0.25 * Math.random() });
       }
     }
-    // "Catch! Catch!" again, half way down.
-    if (!bird.busy && !bird.fetching && since(s.called) > 3.0 && bill.state.y - s.lowest > 0.2) { say('catch2'); s.called = s.t; }
-    if (bill.mode === 'fall' || (bill.mode === 'blown' && bill.state.left < 0.45)) {
+    // "Catch! Catch!" as it comes within reach, and again half way down.
+    if (!bird.busy && !bird.fetching) {
+      if (!s.called) { if (y < top + 0.32) { say('catch'); s.called = s.t; } } else if (since(s.called) > 3.0 && y - s.lowest > 0.2) { say('catch2'); s.called = s.t; }
+    }
+    if (bill.mode === 'fall') {
       const holder = grab.tryCatch(bill);
       if (holder) return take(holder);
     }
     // Nobody caught it: the gull does, as it gets to its lowest.
-    if (!bird.busy && !bird.fetching && bird.mode === 'perch' && bill.mode === 'fall' && (bill.state.y - s.lowest < 0.10)) bird.fetch();
+    if (!bird.busy && !bird.fetching && bird.mode === 'perch' && bill.mode === 'fall' && y - s.lowest < 0.10) bird.fetch();
   }
 
   function take(holder) {
     s.holder = holder;
     bird.holder = holder;
-    bill.hold(holder.grip, holder.u, holder.v, { seconds: 0.13 });
+    // From further off (a look and a pinch, a press on the screen) it takes longer.
+    bill.hold(holder.grip, holder.u, holder.v, { seconds: clamp(bill.root.position.distanceTo(holder.at) / 2.5, 0.13, 0.5) });
     bill.lamp.hint.value = 1;
     holder.pulse(0.6, 60);
     sounds.play('catch', { at: bill.root.position, gain: 1 });
@@ -362,7 +397,7 @@ export function createOpening(ctx) {
 
   // ---------- 6. the flight ----------
 
-  const way = { from: new THREE.Vector3(), to: new THREE.Vector3(), home: new THREE.Vector3(), near: 1, gone: 0, speed: 0, length: 1, out: new THREE.Vector3(), n0: new THREE.Vector3(), r0: 1, y0: 1, table: new Float32Array(33) };
+  const way = { from: new THREE.Vector3(), to: new THREE.Vector3(), home: new THREE.Vector3(), near: 1, gone: 0, speed: 0, length: 1, out: new THREE.Vector3(), n0: new THREE.Vector3(), c0: new THREE.Vector3(), table: new Float32Array(33) };
   // The way over the room: from the eyes to the middle of the hole, coming
   // round to go square through it. k: 0..1.
   function wayPoint(k, out) {
@@ -380,7 +415,7 @@ export function createOpening(ctx) {
     way.out.normalize();
     // Someone who walked up to the portal, or past it, just goes straight on.
     if (way.out.dot(player.forward) < 0.3) way.out.copy(player.forward);
-    way.n0.copy(portal.place.normal); way.r0 = portal.place.radius; way.y0 = portal.place.center.y;
+    way.n0.copy(portal.place.normal); way.c0.copy(portal.place.center);
     let d = 0;
     wayPoint(0, _a);
     for (let i = 1; i <= 32; i++) { wayPoint(i / 32, _b); d += _a.distanceTo(_b); way.table[i] = d; _a.copy(_b); }
@@ -408,12 +443,16 @@ export function createOpening(ctx) {
     rig.position.x = way.home.x + _a.x - way.from.x;
     rig.position.z = way.home.z + _a.z - way.from.z;
     rig.updateMatrixWorld(true);
-    // The portal comes off the wall, turns to the player and widens.
+    // The portal comes off the wall, turns square to the flight, and its
+    // middle meets the player's head, wherever they lean. It stays as it is
+    // in size: one metre across.
     const k = smooth((s.t - s.flying) / 1.1), near = smooth(1 - (left - 0.25) / Math.max(0.6, way.length - 0.25));
     portal.uniforms.solid.value = s.onWall ? 1 - smooth((s.t - s.flying) / 0.5) : 0;
     portal.place.normal.copy(way.n0).lerp(_b.copy(player.forward).negate(), k).normalize();
-    portal.place.radius = way.r0 + (WIDE - way.r0) * Math.max(near, 0.35 * k);
-    portal.place.center.y = way.y0 + (player.eye.y - 0.06 - way.y0) * Math.max(near, 0.5 * k);
+    _c.crossVectors(player.forward, UP);
+    const aside = clamp(_b.subVectors(player.eye, way.c0).dot(_c), -0.6, 0.6) * near;
+    portal.place.center.copy(way.c0).addScaledVector(_c, aside);
+    portal.place.center.y += (player.eye.y - 0.06 - way.c0.y) * Math.max(near, 0.5 * k);
     // Through: from here the world is all round.
     const ahead = _b.subVectors(portal.place.center, player.eye).dot(player.forward);
     if (!s.rushed && ahead < 0.62) { s.rushed = true; sounds.play('through', { gain: 0.5 }); portal.kick(s.t); }
@@ -464,7 +503,12 @@ export function createOpening(ctx) {
       _b.set(1, 0, 0).applyQuaternion(_q);
       shadow(bird.pos, 0.30, 0.55, 1.5, Math.atan2(_b.z, _b.x));
     }
-    if (bill.visible && s.dropped && outside(bill.root.position)) shadow(bill.root.position, 0.075, 0.5, 1.5, s.swing);
+    if (bill.visible && s.dropped && bill.mode !== 'slip' && outside(bill.root.position)) shadow(bill.root.position, 0.075, 0.5, 1.5, s.swing);
+    // The ceiling glows where it comes through.
+    if (s.phase === 'fall' && !s.caught) {
+      const k = since(s.dropped);
+      surfaces.glow(roomPoint(above, _a), 0.10 + 0.13 * smooth(k / 0.5), 0.75 * smooth(k / 0.25) * (1 - smooth((k - 0.7) / 0.9)));
+    }
   }
   function shadow(at, size, dark, long, angle) {
     roomPoint(at, _a);
@@ -497,10 +541,10 @@ export function createOpening(ctx) {
         if (k >= 1) light();
       }
     } else if (s.phase === 'open') {
+      scan.update({ frame: f.frame, ref: f.ref, time: s.t }); // the room setup may come in only now
       if (bird?.mode === 'gone' && since(s.lit) > GULL_LANDS - bird.needs) bird.arrive(player, bird.needs);
-      if (bird?.mode === 'perch' && since(s.landed) > 0 && since(s.landed) < DROP_AFTER) bird.watch(player.eye);
-      if (s.landed && since(s.landed) > DROP_AFTER) drop();
       if (since(s.lit) > PORTAL_OPEN_SEC + 0.3) s.dimTo = 0.26;
+      if (s.landed) runRim(f);
       if (!bird && since(s.lit) > PORTAL_OPEN_SEC + 0.8) { s.taken = s.t; go('taken'); } // no gull at all: straight on
     } else if (s.phase === 'fall') runFall(dt);
     else if (s.phase === 'held') runHeld(dt);
@@ -557,7 +601,7 @@ export function createOpening(ctx) {
 
   function reset() {
     s.phase = 'idle';
-    Object.assign(s, { started: 0, lit: 0, landed: 0, dropped: 0, called: 0, caught: 0, taken: 0, flying: 0, entered: 0, dim: 0, dimTo: 0, desk: null, grounded: null, deskAt: 0, warm: 0, paper: 0, holder: null, missed: false, site: null, ticks: 0, told: false, rushed: false });
+    Object.assign(s, { started: 0, lit: 0, landed: 0, dropped: 0, called: 0, caught: 0, taken: 0, flying: 0, entered: 0, dim: 0, dimTo: 0, desk: null, grounded: null, deskAt: 0, warm: 0, paper: 0, holder: null, missed: false, site: null, ticks: 0, told: false, rushed: false, looked: false });
     seen = false; px = 0;
     scan.end();
     scan = scanMake();
