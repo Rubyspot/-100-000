@@ -348,8 +348,8 @@ export function createSea({ sky, level = LEVELS.classic, renderer = null, shared
       seabed,
       sun: { direction: SUN_DIR, color: SUN_COLOR, intensity: 3 },
       sky: { envMap: sky.texture, fogColor: HAZE, fogDensity: 0.0009 },
-      // Blue, as in the jetski race (Ilia, Dec 27): red goes first, then green; the deep is the sea's own blue.
-      colors: { deep: new THREE.Color(0.004, 0.058, 0.13), shallow: new THREE.Color(0.02, 0.2, 0.42) },
+      // Blue, as in the jetski race (Ilia, Dec 27).
+      look: 'jetski',
       extraHeight: {
         node: (xz) => { let h = float(0); for (const f of fns) h = h.add(f.heightNode(xz)); return h; },
         js: (x, z) => extraJs(x, z),
@@ -360,7 +360,6 @@ export function createSea({ sky, level = LEVELS.classic, renderer = null, shared
         return vec3(0.85, 0.9, 0.95).mul(clamp(f, 0, 0.9)).mul(float(1).sub(foam));
       },
     });
-    water.uniforms.absorb.value.set(1.1, 0.3, 0.17);
     water.mesh.renderOrder = 0;
     group.add(water.mesh);
   }
