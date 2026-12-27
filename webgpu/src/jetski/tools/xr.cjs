@@ -23,7 +23,7 @@ const { chromium } = require('playwright'); const fs = require('fs'); const IWER
       put(side, at, roll, pose, trig) { const q = new Q().setFromAxisAngle(new V(0, 0, 1), roll * Math.PI / 180), rq = new Q().setFromRotationMatrix(ctx.rig.matrix).invert().multiply(q); if (at) X.ref[side] = at.clone().applyMatrix4(X.inv()); const w = X.ref[side];
         if (pose) { const h = xrDevice.hands[side]; h.connected = true; h.poseId = pose; h.setPin({ anchor: 'middle-finger-metacarpal', target: [w.x, w.y, w.z], wristRotation: [rq.x, rq.y, rq.z, rq.w] }); }
         else { const c = xrDevice.controllers[side]; c.connected = true; c.position.set(w.x, w.y, w.z); c.quaternion.set(rq.x, rq.y, rq.z, rq.w); c.updateButtonValue('trigger', trig); } },
-      state() { const i = L.input, r = (v) => +v.toFixed(2), h = D.holder.worldToLocal(new V().setFromMatrixPosition(ctx.renderer.xr.getCamera().matrixWorld)); return { st: D.race.state, steer: r(i.steer), thr: r(i.throttle), dev: i.device, grip: [i.gripL, i.gripR], seen: i.handsSeen, v: r(D.me.c.speed), meter: r(D.race.meter), boost: r(D.me.c.boost), head: h.toArray().map(r), n: N }; } };
+      state() { const i = L.input, r = (v) => +v.toFixed(2), h = D.holder.worldToLocal(new V().setFromMatrixPosition(ctx.renderer.xr.getCamera().matrixWorld)); return { st: D.race.state, steer: r(i.steer), thr: r(i.throttle), dev: i.device, grip: [i.gripL, i.gripR], seen: i.handsSeen, v: r(D.me.c.speed), boost: r(D.me.c.boost), head: h.toArray().map(r), n: N }; } };
   });
   const frames = (n) => p.evaluate((n) => new Promise((d) => { const t = N + n, f = () => (N >= t ? d() : setTimeout(f, 5)); f(); }), n), state = async (l) => stamp(l, await p.evaluate(() => X.state()));
   const shot = async (name) => { await p.evaluate(() => { DRAW = 2; }); await p.waitForFunction(() => DRAW <= 0, null, { timeout: 40000 }); fs.writeFileSync(`${out}/${name}.jpg`, Buffer.from((await p.evaluate(() => PIC)).split(',')[1], 'base64')); };
@@ -35,7 +35,7 @@ const { chromium } = require('playwright'); const fs = require('fs'); const IWER
     await p.evaluate(() => X.put('right', null, 0, 'fist')); await frames(10); await p.evaluate(() => X.put('left', X.grip(0), 0, 'fist')); await frames(30); await state('both fists'); await shot('hands-both');
   } else {
     await p.evaluate(() => { X.put('right', X.grip(1), 0, null, 0); X.put('left', X.grip(0), 0, null, 0); }); await frames(20); await state('controllers idle'); await p.evaluate(() => X.put('right', null, 0, null, 1)); await frames(160); await state('right trigger'); await frames(90); await state('riding'); await shot('controllers-ride');
-    await p.evaluate(() => X.put('right', null, 20, null, 1)); await frames(25); await state('tilted 20 left'); await p.evaluate(() => { X.put('right', null, 0, null, 1); game.debug.race.meter = 1; X.put('left', null, 0, null, 1); }); await frames(20); await state('left trigger (boost)');
+    await p.evaluate(() => X.put('right', null, 20, null, 1)); await frames(25); await state('tilted 20 left'); await p.evaluate(() => { X.put('right', null, 0, null, 1); }); await frames(20); await state('straight again');
     await p.evaluate(() => { X.put('left', null, 0, null, 0); xrDevice.controllers.right.updateButtonValue('b-button', 1); }); await frames(140); await state('B held'); await p.waitForTimeout(600); stamp('session over', await p.evaluate(() => [!ctx.renderer.xr.isPresenting, game.active, ctx.rig.parent === game.scene || ctx.rig.parent?.type || null]));
   }
   await b.close();

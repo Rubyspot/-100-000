@@ -22,7 +22,7 @@ export function createSpray({ env, max: N = 420 }) {
   const vF = varying(fx, 'vSprayFx');
   mat.colorNode = Fn(() => {
     const m = texture(map, vec2(uv().x.mul(0.5).add(vF.z.mul(0.5)), uv().y)).a, V = normalize(cameraPosition.sub(positionWorld)), back = pow(max(dot(V.negate(), env.u.sunDir), 0), 5), near = smoothstep(0.5, 1.6, length(cameraPosition.sub(positionWorld)));
-    const c = env.u.up.mul(0.62).add(env.u.side.mul(0.25)).add(env.u.sun.mul(vF.w).mul(back.mul(0.9).add(0.20)));
+    const c = env.u.up.mul(0.95).add(env.u.side.mul(0.45)).add(env.u.sun.mul(vF.w).mul(back.mul(0.9).add(0.20)));
     return vec4(env.finish(c), m.mul(vF.x).mul(near));
   })();
   const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; mesh.renderOrder = 12;
@@ -33,12 +33,12 @@ export function createSpray({ env, max: N = 420 }) {
   return {
     mesh, put, set surface(f) { floor = f; },
     // A round splash: how hard in m/s.
-    burst(x, y, z, power, sun = 1, vx = 0, vz = 0) { const n = Math.min(46, 6 + power * 7 | 0), v = 1.3 + power * 0.55; for (let i = 0; i < n; i++) { const an = R() * 6.28, h = 0.35 + R(); put(x + Math.cos(an) * 0.7, y, z + Math.sin(an) * 0.7, vx * 0.6 + Math.cos(an) * v * h, v * (0.7 + R() * 0.9), vz * 0.6 + Math.sin(an) * v * h, 0.28 + R() * 0.35, 0.9 + R(), 0.55 + R() * 0.55, 0.62, i % 3 ? 1 : 0, sun); } },
+    burst(x, y, z, power, sun = 1, vx = 0, vz = 0) { const n = Math.min(64, 6 + power * 10 | 0), v = 1.4 + power * 0.62; for (let i = 0; i < n; i++) { const an = R() * 6.28, h = 0.35 + R(); put(x + Math.cos(an) * 0.7, y, z + Math.sin(an) * 0.7, vx * 0.6 + Math.cos(an) * v * h, v * (0.7 + R() * 0.9), vz * 0.6 + Math.sin(an) * v * h, 0.28 + R() * 0.35, 0.9 + R(), 0.55 + R() * 0.55, 0.62, i % 3 ? 1 : 0, sun); } },
     // What a hull throws: sheets off both chines, and the jet behind.
     craft(id, dt, c, water, sun, rich = 1) {
-      if (c.wet <= 0 && c.airborne) return; const k = Math.min(1, c.speed / 16), s = Math.sin(c.yaw), q = Math.cos(c.yaw), st = carry.get(id) || carry.set(id, { side: 0, jet: 0 }).get(id);
-      const turn = Math.min(1, Math.abs(c.slip) / 3), slam = Math.min(1, c.slam / 4); st.side += dt * rich * (c.wet * k * (80 + 140 * turn + 160 * slam)); st.jet += dt * rich * (c.intake ? Math.min(1.1, c.rpm) * 80 * k : 0);
-      while (st.side > 1) { st.side--; const sd = R() < 0.5 + 0.32 * Math.sign(c.slip) * turn ? 1 : -1, along = -0.95 + R() * 1.7, lx = sd * (0.52 + 0.1 * R()), x = c.x + q * lx + s * along, z = c.z - s * lx + q * along, y = water.heightAt(x, z, water.t) + 0.05, out = (1.4 + 2.6 * R()) * (0.5 + k) * (1 + turn * 0.9), up = (0.8 + 2.0 * R()) * (0.4 + k + slam);
+      if (c.wet <= 0 && c.airborne) return; const slip = c.vx * Math.cos(c.yaw) - c.vz * Math.sin(c.yaw), k = Math.min(1, c.speed / 16), s = Math.sin(c.yaw), q = Math.cos(c.yaw), st = carry.get(id) || carry.set(id, { side: 0, jet: 0 }).get(id);
+      const turn = Math.min(1, Math.abs(slip) / 3), slam = Math.min(1, c.slam / 4); st.side += dt * rich * (c.wet * k * (80 + 140 * turn + 160 * slam)); st.jet += dt * rich * (c.intakeWet ? Math.min(1.1, c.rpm) * 80 * k : 0);
+      while (st.side > 1) { st.side--; const sd = R() < 0.5 + 0.32 * Math.sign(slip) * turn ? 1 : -1, along = -0.95 + R() * 1.7, lx = sd * (0.52 + 0.1 * R()), x = c.x + q * lx + s * along, z = c.z - s * lx + q * along, y = water.heightAt(x, z, water.t) + 0.05, out = (1.4 + 2.6 * R()) * (0.5 + k) * (1 + turn * 0.9), up = (0.8 + 2.0 * R()) * (0.4 + k + slam);
         put(x, y, z, c.vx * 0.62 + q * sd * out, up, c.vz * 0.62 - s * sd * out, 0.26 + 0.34 * R(), 1.3, 0.34 + 0.42 * R(), 0.62, R() < 0.55 ? 1 : 0, sun); }
       while (st.jet > 1) { st.jet--; const lx = (R() - 0.5) * 0.35, x = c.x + q * lx + s * 1.65, z = c.z - s * lx + q * 1.65, y = water.heightAt(x, z, water.t) + 0.08, boost = c.boost > 0 ? 1.7 : 1;
         put(x, y, z, c.vx * 0.42 + (R() - 0.5) * 1.5, (2.3 + 2.4 * R()) * (0.4 + k) * boost, c.vz * 0.42 + (R() - 0.5) * 1.5, 0.36 + 0.42 * R(), 1.8, 0.45 + 0.55 * R(), 0.66, R() < 0.4 ? 1 : 0, sun); }

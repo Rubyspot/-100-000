@@ -61,8 +61,8 @@ export function createHud({ holder, font, eyeY, embedded = false, goal = 100000,
   };
 
   // ---------- dash ----------
-  const dash = canvasTexture(640, 376);
-  const dashMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.1645), flat(dash.tex, { depthTest: true }));
+  const dash = canvasTexture(640, 320);
+  const dashMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.17), flat(dash.tex, { depthTest: true }));
   dashMesh.renderOrder = 5;
   function drawDash(i) {
     const g = dash.ctx, w = dash.w, h = dash.h;
@@ -103,18 +103,13 @@ export function createHud({ holder, font, eyeY, embedded = false, goal = 100000,
     g.fillText(i.boost ? 'BOOST!' : 'km/h', 600, 196);
     g.font = F(600, 30); g.fillStyle = C.cream; g.fillText(i.time || '0:00.0', 600, 240);
     if (i.fps) { g.font = F(600, 18); g.fillStyle = 'rgba(255,246,224,.6)'; g.fillText(i.fps + ' fps', 600, 24); }
-    // Boost: how much there is, and whether it is burning.
-    const full = i.meter >= 0.995, ready = i.meter >= 0.3;
-    pill(g, 40, 276, 560, 30, i.boost ? 'rgba(255,210,63,.35)' : 'rgba(255,255,255,.14)');
-    if (i.meter > 0.02) { const q = g.createLinearGradient(40, 0, 600, 0); q.addColorStop(0, C.sky); q.addColorStop(1, full ? C.yellow : C.mint); pill(g, 40, 276, Math.max(30, 560 * i.meter), 30, ready ? q : 'rgba(79,214,255,.5)'); }
-    sticker(g, full ? 'BOOST FULL' : 'BOOST', 320, 292, 25, C.cream, { width: 6 });
     // The lap: you (yellow) and Jane (pink).
-    pill(g, 40, 334, 560, 10, 'rgba(255,255,255,.16)');
-    const dot = (u, col, r) => { g.beginPath(); g.arc(40 + 560 * Math.max(0, Math.min(1, u)), 339, r, 0, Math.PI * 2); g.fillStyle = col; g.fill(); g.lineWidth = 3; g.strokeStyle = C.plum; g.stroke(); };
+    pill(g, 40, 278, 560, 10, 'rgba(255,255,255,.16)');
+    const dot = (u, col, r) => { g.beginPath(); g.arc(40 + 560 * Math.max(0, Math.min(1, u)), 283, r, 0, Math.PI * 2); g.fillStyle = col; g.fill(); g.lineWidth = 3; g.strokeStyle = C.plum; g.stroke(); };
     dot(i.janeLap || 0, C.pink, 9); dot(i.lap || 0, C.yellow, 11);
     dash.tex.needsUpdate = true;
   }
-  drawDash({ money: 0, meter: 0 });
+  drawDash({ money: 0 });
 
   // ---------- messages ahead ----------
   const panel = canvasTexture(1024, 384);
@@ -314,7 +309,7 @@ export function createHud({ holder, font, eyeY, embedded = false, goal = 100000,
     // The vignette and the fade ride on the head.
     mount(cam) { camera = cam; cam.add(vignette, fade); }, unmount() { vignette.removeFromParent(); fade.removeFromParent(); },
     attach(ski) {
-      dashMesh.position.copy(ski.bar.position).add(new THREE.Vector3(0, 0.10, -0.19));
+      dashMesh.position.copy(ski.bar.position).add(new THREE.Vector3(0, 0.12, -0.2));
       dashMesh.rotation.x = -0.5;
       ski.body.add(dashMesh);
       ski.grips.forEach((g, i) => g.add(hints[i]));

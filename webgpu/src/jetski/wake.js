@@ -4,7 +4,9 @@
 import { Fn, abs, clamp, dot, exp, float, length, max, min, mix, smoothstep, texture, uniform, uv, vec2, vec4 } from 'three/tsl';
 import { THREE } from './env.js';
 
-const N = 512, SIZE = 96, C = 4.6;
+// It runs in steps of its own (72 a second) whatever the frame rate: a step
+// that changes length from frame to frame makes the surface shiver.
+const N = 512, SIZE = 96, C = 4.6, DT = 1 / 72;
 export function createWake(renderer) {
   const make = () => new THREE.RenderTarget(N, N, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: false, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
   const rts = [make(), make()], hulls = [0, 1].map(() => ({ a: uniform(new THREE.Vector4()), b: uniform(new THREE.Vector4()), last: null })), hits = [0, 1, 2].map(() => uniform(new THREE.Vector4()));
@@ -25,29 +27,32 @@ export function createWake(renderer) {
     return vec4(clamp(h, -0.8, 0.8).mul(edge), c.r.mul(edge), clamp(foam, 0, 1.2).mul(edge), 1);
   })();
   const quad = new THREE.QuadMesh(mat), rect = new THREE.Vector4(0, 0, SIZE, 1);
-  const out = texture(rts[1].texture), org = { x: NaN, y: NaN }; let k = 0, pend = [], fresh = true;
+  const out = texture(rts[1].texture), org = { x: NaN, y: NaN }; let k = 0, pend = [], fresh = true, acc = 0;
   const clear = new THREE.Color(0, 0, 0), keep = new THREE.Color();
   const api = {
     texture: rts[1].texture, rect,
     hit(x, z, size, power) { pend.push([x, z, size, power]); },
     reset() { fresh = true; for (const h of hulls) h.last = null; pend = []; },
-    // crafts: [{ x, z, yaw, speed, wet, pitch }]
+    // crafts: [{ x, z, yaw, speed, wet }]
     update(dt, eye, crafts) {
-      const step = SIZE / N, nx = Math.round((eye.x - SIZE / 2) / step) * step, nz = Math.round((eye.z - SIZE / 2) / step) * step;
-      if (fresh || !(Math.abs(nx - org.x) < SIZE)) { org.x = nx; org.y = nz; }
-      u.shift.value.set((nx - org.x) / SIZE, (nz - org.y) / SIZE); org.x = nx; org.y = nz; u.org.value.set(nx, nz); rect.set(nx, nz, SIZE, 1);
-      u.k.value = Math.min(0.45, (C * dt / step) ** 2); u.dt.value = dt; u.fade.value = Math.exp(-dt * 0.20);
-      crafts.forEach((c, i) => {
-        const h = hulls[i], bx = c.x + Math.sin(c.yaw) * 0.9, bz = c.z + Math.cos(c.yaw) * 0.9; if (!h.last) h.last = [bx, bz];
-        const s = Math.min(1, c.speed / 9) * c.wet; h.a.value.set(h.last[0], h.last[1], bx, bz); h.b.value.set(2.1 * s + 0.4 * c.wet, 0.15 * c.wet * Math.min(1, c.speed / 3) + 0.95 * s * s, 0.55 + 0.25 * s, 0); h.last[0] = bx; h.last[1] = bz;
-      });
-      for (const q of hits) { const p = pend.shift(); if (p) q.value.set(...p); else q.value.set(0, 0, 1, 0); }
+      acc = Math.min(acc + dt, DT * 3); if (acc < DT && !fresh) return;
       const xr = renderer.xr.enabled, rt = renderer.getRenderTarget(); renderer.xr.enabled = false;
-      if (fresh) { fresh = false; renderer.getClearColor(keep); const a = renderer.getClearAlpha(); renderer.setClearColor(clear, 0); for (const r of rts) { renderer.setRenderTarget(r); renderer.clear(); } renderer.setClearColor(keep, a); }
-      src.value = rts[k].texture; k = 1 - k; renderer.setRenderTarget(rts[k]); quad.render(renderer); renderer.setRenderTarget(rt); renderer.xr.enabled = xr;
-      api.texture = rts[k].texture; for (const n of api.nodes) n.value = api.texture;
+      if (fresh) { fresh = false; org.x = NaN; renderer.getClearColor(keep); const a = renderer.getClearAlpha(); renderer.setClearColor(clear, 0); for (const r of rts) { renderer.setRenderTarget(r); renderer.clear(); } renderer.setClearColor(keep, a); }
+      do { acc -= DT; pass(eye, crafts); } while (acc >= DT);
+      renderer.setRenderTarget(rt); renderer.xr.enabled = xr; api.texture = rts[k].texture; for (const n of api.nodes) n.value = api.texture;
     },
     nodes: [],
   };
+  const texel = SIZE / N; u.k.value = (C * DT / texel) ** 2; u.dt.value = DT; u.fade.value = Math.exp(-DT * 0.34);
+  function pass(eye, crafts) {
+    const nx = Math.round((eye.x - SIZE / 2) / texel) * texel, nz = Math.round((eye.z - SIZE / 2) / texel) * texel; if (!(Math.abs(nx - org.x) < SIZE)) { org.x = nx; org.y = nz; }
+    u.shift.value.set((nx - org.x) / SIZE, (nz - org.y) / SIZE); org.x = nx; org.y = nz; u.org.value.set(nx, nz); rect.set(nx, nz, SIZE, 1);
+    crafts.forEach((c, i) => {
+      const h = hulls[i], bx = c.x + Math.sin(c.yaw) * 0.9, bz = c.z + Math.cos(c.yaw) * 0.9; if (!h.last) h.last = [bx, bz];
+      const s = Math.min(1, c.speed / 9) * c.wet; h.a.value.set(h.last[0], h.last[1], bx, bz); h.b.value.set(0.85 * s + 0.2 * c.wet, 0.15 * c.wet * Math.min(1, c.speed / 3) + 0.80 * s * s, 0.55 + 0.25 * s, 0); h.last[0] = bx; h.last[1] = bz;
+    });
+    for (const q of hits) { const p = pend.shift(); if (p) q.value.set(...p); else q.value.set(0, 0, 1, 0); }
+    src.value = rts[k].texture; k = 1 - k; renderer.setRenderTarget(rts[k]); quad.render(renderer);
+  }
   return api;
 }

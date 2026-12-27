@@ -12,7 +12,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ASSETS, THREE, gunzip } from './env.js';
 
 export const MAX_COMBO = 10, STEP_VALUE = 250, GOLD_VALUE = 10000;
-const SPACING = 10, BILL_LEN = 773.66, PICK = 3.2, PICK_HELP = 1.6, SPIN = 1.5, MAXI = 34, LEAD = 62, FLOCK = 5, WILD = 9;
+const SPACING = 10, BILL_LEN = 773.66, PICK = 3.4, PICK_HELP = 1.6, SPIN = 1.5, MAXI = 34, LEAD = 62, FLOCK = 5, WILD = 9;
 
 // The photo is an atlas: front of the note in the top half, back in the
 // bottom half, both upside down. The mesh's own UVs run 0..1 over each face.
@@ -34,7 +34,7 @@ export async function createBills({ env, course, water, width = 0.9, onPickup, o
   // Runs of bills along the racing line, and a golden one over each ramp.
   const bills = [], add = (d, gold, h) => { const i = idxAt(d), ramp = gold ? course.ramps.find((r) => Math.abs(r.d - d) < 20) : null, l = ramp ? ramp.lat : course.lat[i]; bills.push({ d, i, x: course.x[i] + course.rx(i) * l, z: course.z[i] + course.rz(i) * l, h, gold, yaw: Math.atan2(-course.tx[i], -course.tz[i]), state: 0, t: 0, ph: (d * 0.37) % 6.28, fx: 0, fy: 0, fz: 0, px: 0, py: 0, pz: 0 }); };
   let run = 0; for (let d = 34; d < LEN - 26; d += SPACING) { run++; if (run % 9 >= 7 || course.ramps.some((r) => d > r.d - 9 && d < r.d + 30)) continue; add(d, false, 1.15); }
-  for (const r of course.ramps) add(r.d + 12, true, 3.6); bills.sort((a, b) => a.d - b.d);
+  for (const r of course.ramps) add(r.d + 12, true, 3.7); bills.sort((a, b) => a.d - b.d);
 
   const geo = billGeometry(src), k = width / BILL_LEN, base = new THREE.Matrix4().compose(new THREE.Vector3(0, 0, -8.54 * k), src.quaternion.clone(), new THREE.Vector3(k, k, k));
   const lt = new THREE.InstancedBufferAttribute(new Float32Array(MAXI * 4), 4).setUsage(THREE.DynamicDrawUsage); geo.setAttribute('lt', lt);
