@@ -48,6 +48,7 @@ await surf.ready;
 status(`${isWebGPU ? 'WebGPU' : 'WebGL2'} · ready in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
 
 const STEP = +(params.get('step') || 0);
+const NORENDER = params.has('norender');
 const f = { time: 0, dt: 0, frame: null, ref: null, session: null, head: camera };
 let last = null, frames = 0, ms = 0, shown = 0;
 function loop(t, frame) {
@@ -60,7 +61,8 @@ function loop(t, frame) {
   f.ref = frame ? renderer.xr.getReferenceSpace() : null;
   const a = performance.now();
   surf.update(f);
-  renderer.render(surf.scene, camera);
+  // ?norender: physics only, for fast headless tuning runs.
+  if (!NORENDER) renderer.render(surf.scene, camera);
   ms += performance.now() - a; frames++;
   if (tt - shown > 1) { window.__fps = { fps: frames / (tt - shown), ms: ms / frames, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }; frames = 0; ms = 0; shown = tt; }
 }

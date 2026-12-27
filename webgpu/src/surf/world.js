@@ -6,44 +6,23 @@
 import * as THREE from 'three/webgpu';
 import {
   Fn, uniform, float, vec2, vec3, vec4, sin, cos, mix, smoothstep, max, abs, exp, positionLocal, positionWorld, cameraPosition, length, instanceIndex, hash,
-  time, texture, uv, normalWorld, dot, pow, mx_fractal_noise_float, fract, vertexColor,
+  time, texture, uv, normalWorld, dot, pow, mx_fractal_noise_float, fract, vertexColor, positionGeometry,
 } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { bedY } from './sea.js';
+import { bedY, shoreZ, REEFS } from './terrain.js';
 
 let seed = 7;
 const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 
-// Where the sand comes out of the water (bedY crosses 0 there).
-export const shoreZ = (x) => 192 + 0.00045 * x * x;
-
-// ---------- the reef heads (also used for collisions) ----------
-// Spread over the ride zone right of the peak, some just under the surface.
-export function makeReefList() {
-  const list = [];
-  seed = 31;
-  for (let i = 0; i < 26; i++) {
-    const x = 14 + rnd() * 150, z = 2 + rnd() * 55;
-    const r = 0.9 + rnd() * 1.8;
-    const top = -0.25 - rnd() * 1.3;       // metres below the still surface
-    list.push({ x, z, r, top });
-  }
-  // A few boils that nearly break the surface, so they read from far away.
-  list.push({ x: 48, z: 14, r: 1.6, top: -0.15 }, { x: 96, z: 26, r: 2.0, top: -0.12 }, { x: 140, z: 34, r: 1.4, top: -0.18 });
-  return list;
-}
-
 // A shared tint for things under the water: blue-green with distance from
 // the eye, darker with depth, rippling light (caustics) from above.
 export const underTint = Fn(([col, under]) => {
-  const d = length(positionWorld.sub(cameraPosition));
   const depth = max(positionWorld.y.negate(), 0);
   const c = positionWorld.xz.mul(0.9);
   const ca = sin(c.x.add(time.mul(1.3)).add(sin(c.y.mul(1.7).add(time)))).mul(sin(c.y.add(time.mul(0.9)).add(sin(c.x.mul(1.3).sub(time.mul(0.7))))));
   const caustic = pow(abs(ca), 3).mul(1.4).mul(exp(depth.mul(-0.25)));
-  const lit = col.mul(exp(vec3(0.35, 0.08, 0.05).mul(depth).negate())).add(vec3(0.6, 0.9, 1).mul(caustic).mul(0.35));
-  const fog = mix(float(0), float(1).sub(exp(d.mul(-0.09))), under);
-  return mix(lit, vec3(0.03, 0.32, 0.42), fog);
+  // (The fog under water is the scene's, switched on when the eyes go under.)
+  return col.mul(exp(vec3(0.35, 0.08, 0.05).mul(depth).negate())).add(vec3(0.6, 0.9, 1).mul(caustic).mul(0.35)).add(under.mul(0));
 });
 
 export function createWorld({ uUnder }) {
@@ -89,7 +68,7 @@ export function createWorld({ uUnder }) {
   }
 
   // ---------- coral heads ----------
-  const reefs = makeReefList();
+  const reefs = REEFS;
   {
     const geo = new THREE.IcosahedronGeometry(1, 3);
     const p = geo.attributes.position;
@@ -101,19 +80,20 @@ export function createWorld({ uUnder }) {
     }
     geo.computeVertexNormals();
     const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.9 });
-    const coral = [new THREE.Color(0xc96f5a), new THREE.Color(0x8f7a5c), new THREE.Color(0xd99a6c), new THREE.Color(0x7c6a8f), new THREE.Color(0xb0566e)];
     const mesh = new THREE.InstancedMesh(geo, mat, reefs.length);
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), pp = new THREE.Vector3();
+    const CORAL = [[0.79, 0.44, 0.35], [0.56, 0.48, 0.36], [0.85, 0.6, 0.42], [0.69, 0.34, 0.43], [0.49, 0.42, 0.56]];
+    const cc = new THREE.Color();
     reefs.forEach((r, i) => {
+      mesh.setColorAt(i, cc.setRGB(...CORAL[Math.floor(r.hue * CORAL.length) % CORAL.length]));
       const floor = bedY(r.x, r.z), hgt = r.top - floor;
       q.setFromEuler(new THREE.Euler(0, rnd() * 6.28, 0));
       mesh.setMatrixAt(i, m4.compose(pp.set(r.x, floor + hgt * 0.5, r.z), q, s.set(r.r, hgt / 1.24 + 0.2, r.r)));
     });
     mat.colorNode = Fn(() => {
       const bumps = mx_fractal_noise_float(positionWorld.mul(3.0), 3, 2, 0.5, 1).mul(0.25).add(0.85);
-      const h = hash(instanceIndex.add(5));
-      const c = mix(mix(vec3(0.79, 0.44, 0.35), vec3(0.56, 0.48, 0.36), smoothstep(0.2, 0.4, h)), mix(vec3(0.85, 0.6, 0.42), vec3(0.69, 0.34, 0.43), smoothstep(0.7, 0.9, h)), smoothstep(0.4, 0.7, h));
-      return underTint(c.mul(bumps), under);
+      // Times each head's own colour (instanceColor), as in the seabed map.
+      return underTint(vec3(1).mul(bumps), under);
     })();
     group.add(mesh);
   }
@@ -176,8 +156,8 @@ export function createWorld({ uUnder }) {
       const kind = float(instanceIndex).mod(5);
       const c0 = mix(vec3(1, 0.82, 0.2), vec3(0.3, 0.75, 1), smoothstep(0.5, 1.5, kind));
       const c1 = mix(c0, vec3(1, 0.45, 0.65), smoothstep(2.5, 3.5, kind));
-      const stripe = smoothstep(0.4, 0.5, fract(positionLocal.z.mul(8))).mul(0.25);
-      return underTint(c1.mul(float(1).sub(stripe)).mul(positionLocal.y.mul(3).add(0.85)), under);
+      const stripe = smoothstep(0.4, 0.5, fract(positionGeometry.z.mul(8))).mul(0.25);
+      return underTint(c1.mul(float(1).sub(stripe)).mul(positionGeometry.y.mul(3).add(0.85)), under);
     })();
     mesh.frustumCulled = false;
     for (let i = 0; i < COUNT; i++) mesh.setMatrixAt(i, new THREE.Matrix4());

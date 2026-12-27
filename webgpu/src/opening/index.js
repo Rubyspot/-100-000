@@ -43,8 +43,7 @@ const WAVE_SPEED = 3.3;      // m/s, the ripple
 const GATHER_SEC = 0.42;     // the scan's marks run together into the spark
 const AIR_DIST = 0.70;       // m from the eyes to a portal in the air (Ilia: 70 cm)
 const AIR_RADIUS = 0.53;
-const GULL_AFTER = 1.05;     // s after the spark, it comes flying
-const GULL_SEC = 1.6;
+const GULL_LANDS = 2.65;     // s after the spark, the gull is on the rim
 const DROP_AFTER = 0.55;     // s after it lands
 const CATCH_DIST = 0.50;     // m from the eyes to the falling bill (Ilia: around 50 cm)
 const TOP = 0.27;            // m above the eyes, where the bill starts to fall (28 degrees up: in every headset's view)
@@ -80,7 +79,7 @@ export function createOpening(ctx) {
   let scan = scanMake();
   const portal = createPortal({ parent: root });
   const surfaces = createSurfaces({ parent: room, portal });
-  const quiet = createQuietRoom({ parent: room, portal });
+  const quiet = createQuietRoom({ parent: room, portal, renderer, assets: ASSETS });
   const bill = createBill({ parent: root, url: new URL('bill.jpg', ASSETS).href, light: { center: portal.uniforms.center, at: uniform(new THREE.Vector3()) } });
   const grab = createGrab({ parent: root, toRoom, element: renderer.domElement });
   grab.camera = camera;
@@ -130,6 +129,8 @@ export function createOpening(ctx) {
   };
   const column = new THREE.Vector3(), columnV = new THREE.Vector3();
   const go = (phase) => { s.phase = phase; s.at = s.t; };
+  // The gull speaks up from far away, so its words carry over the sparks.
+  const say = (words, level = 1) => gull.say(words, { level: level * clamp(bird.pos.distanceTo(player.eye) / 1.1, 1, 2.4) });
   const since = (moment) => (moment ? s.t - moment : -1);
 
   // ---------- 1. the scan ----------
@@ -137,7 +138,7 @@ export function createOpening(ctx) {
   function beginScan(f) {
     s.passthrough = !!f.session && f.session.environmentBlendMode !== 'opaque';
     quiet.visible = !s.passthrough;
-    grab.occlude = s.passthrough;
+    grab.occlude = s.passthrough; // until the portal is behind the player: the page draws hands from there
     if (!s.passthrough) {
       quiet.place(player.eye, player.ahead);
       quiet.surfaces(scan);
@@ -147,7 +148,7 @@ export function createOpening(ctx) {
     surfaces.startWave(_a.copy(player.eye).setY(0).addScaledVector(player.ahead, 0.35));
     s.wave = s.t;
     s.next = 0; s.marked = 0;
-    sounds.play('scan', { gain: 0.55 });
+    sounds.play('scan', { gain: 0.45 });
     s.dimTo = 0.14;
     go('scan');
   }
@@ -240,7 +241,7 @@ export function createOpening(ctx) {
     findDesk(true);
     s.lit = s.t;
     s.dimTo = 0.42;
-    sounds.play('ignite', { at: s.site.center, gain: 1 });
+    sounds.play('ignite', { at: s.site.center, gain: 1.5 });
     go('open');
     tell();
   }
@@ -270,7 +271,7 @@ export function createOpening(ctx) {
       go('taken');
       ctx.onTaken?.({ fromHand });
     },
-    onThrough() { portal.kick(s.t); gull.say('laugh', { level: 0.8 }); },
+    onThrough() { portal.kick(s.t); say('laugh', 0.75); },
     onGone() {},
   };
 
@@ -286,13 +287,15 @@ export function createOpening(ctx) {
     // Off toward the player and up.
     _b.subVectors(_a, from).setY(0).normalize().multiplyScalar(0.8 + 0.25 * far); _b.y = 1.15;
     // A note swings across its length: slantwise to the player, so that both
-    // the swing and its face show.
-    s.swing = Math.atan2(player.forward.x, -player.forward.z) + (Math.random() < 0.5 ? 1 : -1) * (0.75 + 0.25 * Math.random());
-    bill.swing(s.swing, _c.subVectors(player.eye, column));
+    // the swing and its face show. Its top edge is the far one, so it comes
+    // down the right way up for the player.
+    const slant = 0.75 + 0.25 * Math.random();
+    s.swing = Math.atan2(player.forward.x, -player.forward.z) + (Math.random() < 0.5 ? slant + Math.PI : -slant);
+    bill.swing(s.swing, _c.subVectors(player.eye, column), player.eye.y);
     bill.launch({ to: _a, seconds: clamp(0.75 + far / 2.6, 1.15, 2.0), speed: _b, column, lowest: s.lowest, side: Math.random() < 0.5 ? 1 : -1 });
     portal.kick(s.t);
-    sounds.play('gust', { at: from, gain: 0.95 });
-    gull.say('catch');
+    sounds.play('gust', { at: from, gain: 0.6 });
+    say('catch');
     s.called = s.t;
     s.dimTo = 0.16;
     go('fall');
@@ -320,7 +323,7 @@ export function createOpening(ctx) {
       }
     }
     // "Catch! Catch!" again, half way down.
-    if (!bird.busy && !bird.fetching && since(s.called) > 3.0 && bill.state.y - s.lowest > 0.2) { gull.say('catch2'); s.called = s.t; }
+    if (!bird.busy && !bird.fetching && since(s.called) > 3.0 && bill.state.y - s.lowest > 0.2) { say('catch2'); s.called = s.t; }
     if (bill.mode === 'fall' || (bill.mode === 'blown' && bill.state.left < 0.45)) {
       const holder = grab.tryCatch(bill);
       if (holder) return take(holder);
@@ -413,12 +416,13 @@ export function createOpening(ctx) {
     portal.place.center.y = way.y0 + (player.eye.y - 0.06 - way.y0) * Math.max(near, 0.5 * k);
     // Through: from here the world is all round.
     const ahead = _b.subVectors(portal.place.center, player.eye).dot(player.forward);
-    if (!s.rushed && ahead < 0.62) { s.rushed = true; sounds.play('through', { gain: 0.8 }); portal.kick(s.t); }
+    if (!s.rushed && ahead < 0.62) { s.rushed = true; sounds.play('through', { gain: 0.5 }); portal.kick(s.t); }
     if (!s.entered && ahead < OPEN_AHEAD) {
       s.entered = s.t;
       s.dimTo = 0; s.dim = 0; portal.dim = 0;
       surfaces.group.visible = false;
       quiet.visible = false;
+      grab.occlude = false;
       ctx.onEnter?.();
     }
     if (s.entered) portal.level = 1 - smooth(since(s.entered) / 1.0);
@@ -427,6 +431,7 @@ export function createOpening(ctx) {
   function finish() {
     if (s.phase === 'done') return;
     if (!s.entered) { s.entered = s.t; ctx.onEnter?.(); }
+    grab.occlude = false;
     go('done');
     portal.close();
     bird?.hide();
@@ -492,7 +497,7 @@ export function createOpening(ctx) {
         if (k >= 1) light();
       }
     } else if (s.phase === 'open') {
-      if (since(s.lit) > GULL_AFTER && bird && bird.mode === 'gone') bird.arrive(player, GULL_SEC);
+      if (bird?.mode === 'gone' && since(s.lit) > GULL_LANDS - bird.needs) bird.arrive(player, bird.needs);
       if (bird?.mode === 'perch' && since(s.landed) > 0 && since(s.landed) < DROP_AFTER) bird.watch(player.eye);
       if (s.landed && since(s.landed) > DROP_AFTER) drop();
       if (since(s.lit) > PORTAL_OPEN_SEC + 0.3) s.dimTo = 0.26;
@@ -515,7 +520,8 @@ export function createOpening(ctx) {
     portal.dim = s.passthrough ? s.dim : 0;
     quiet.level.value = 1 - s.dim * 0.9;
     const lit = s.lit && !s.entered ? smooth((s.t - s.lit) / 0.5) : 0;
-    surfaces.light = lit;
+    quiet.update(dt, lit);
+    surfaces.light = quiet.visible && quiet.here ? 0 : lit; // that room has it in its own materials
     surfaces.lightFrom(roomPoint(portal.uniforms.center.value, _a), _b.copy(portal.uniforms.normal.value).transformDirection(roomInv));
     bill.lamp.glow.value = lit * clamp(1.6 - 0.45 * bill.root.position.distanceTo(portal.place.center), 0.15, 1);
     if (s.lit) portal.update(s.t, dt, f.pixel ?? pixel(f));
@@ -529,8 +535,8 @@ export function createOpening(ctx) {
     // The ring burns on, quieter once it is open.
     if (s.lit) {
       const open = smooth((s.t - s.lit) / 0.6) * (s.entered ? 1 - smooth(since(s.entered) / 0.8) : 1);
-      sounds.loop('sparks', open * (0.55 - 0.3 * smooth((s.t - s.lit - 2) / 2)), portal.place.center, 0.3);
-      sounds.loop('hum', open * 0.32, portal.place.center, 0.6);
+      sounds.loop('sparks', open * (0.85 - 0.5 * smooth((s.t - s.lit - 2) / 2)), portal.place.center, 0.3);
+      sounds.loop('hum', open * 0.24, portal.place.center, 0.6);
     }
   }
   const _m = new THREE.Matrix4();
@@ -572,15 +578,26 @@ export function createOpening(ctx) {
       gull = g;
       gull.object.visible = false;
       root.add(gull.object);
-      bird = createBird({ gull, bill, portal, events });
+      const { gate } = ctx.options || {};
+      bird = createBird({ gull, bill, portal, events, gate: gate ? (out) => entry.localToWorld(out.fromArray(gate)) : null });
     }).catch((err) => { console.warn('The opening goes on without its gull:', err); }),
-  ]).then(async () => {
-    // Shaders, for the renderer as it is now.
-    const shown = [root, portal.group, portal.dimMesh, quiet.group, bill.root, gull?.object, surfaces.group].filter(Boolean).map((o) => [o, o.visible]);
-    for (const [o] of shown) o.visible = true;
-    try { await renderer.compileAsync(root, camera, scene); } catch (err) { console.warn('Shaders will be made as they are drawn:', err.message || err); }
-    for (const [o, on] of shown) o.visible = on;
-  });
+    // Where no session can show the real room, the quiet one is loaded now;
+    // else only if a session turns out to be without it.
+    Promise.resolve(navigator.xr?.isSessionSupported?.('immersive-ar')).catch(() => false).then((ar) => (ar ? null : quiet.load())),
+  ]).then(compile);
+
+  // Every shader of the opening, made before it starts: a headset stands still
+  // for a moment for each one it has to make while it plays. What is hidden or
+  // out of view would be left out, so for this all of it counts as seen. That
+  // is put back before the next frame: drawn on the page now, all of it would
+  // be made once more, for the page's one eye.
+  async function compile() {
+    const was = [];
+    root.traverse((o) => { was.push([o, o.visible, o.frustumCulled]); o.visible = true; o.frustumCulled = false; });
+    const made = renderer.compileAsync(root, camera, scene);
+    for (const [o, visible, culled] of was) { o.visible = visible; o.frustumCulled = culled; }
+    try { await made; } catch (err) { console.warn('Shaders will be made as they are drawn:', err.message || err); }
+  }
 
   return {
     ready,

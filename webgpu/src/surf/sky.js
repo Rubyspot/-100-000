@@ -58,12 +58,27 @@ export function createSky(renderer) {
   bakeScene.add(quad);
   const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   quad.position.z = -0.5;
-  const prevXr = renderer.xr.enabled;
-  renderer.xr.enabled = false;
-  renderer.setRenderTarget(target);
-  renderer.render(bakeScene, cam);
-  renderer.setRenderTarget(null);
-  renderer.xr.enabled = prevXr;
+  // Baked by bake(), after its pipeline is compiled, so nothing compiles or
+  // renders mid-session when the game is made.
+  async function bakeSky() {
+    // Prepare against the target, but put the target back before awaiting:
+    // the shell keeps drawing frames meanwhile.
+    const prev = renderer.getRenderTarget();
+    renderer.setRenderTarget(target);
+    const compiled = renderer.compileAsync(bakeScene, cam);
+    renderer.setRenderTarget(prev);
+    await compiled.catch(() => {});
+    // three's own compileAsync puts back, when it ends, the target it found: undo that.
+    if (renderer.getRenderTarget() === target) renderer.setRenderTarget(prev);
+    // Then the bake, with no await in between.
+    const prevXr = renderer.xr.enabled, prevTarget = renderer.getRenderTarget();
+    renderer.xr.enabled = false;
+    renderer.setRenderTarget(target);
+    renderer.render(bakeScene, cam);
+    renderer.setRenderTarget(prevTarget);
+    renderer.xr.enabled = prevXr;
+    bake.dispose(); quad.geometry.dispose();
+  }
 
   const tex = target.texture;
   // The dome: the baked sky plus the sun's disc.
@@ -77,5 +92,5 @@ export function createSky(renderer) {
   })();
   dome.renderOrder = -10;
   dome.frustumCulled = false;
-  return { dome, texture: tex, sun: sunU, target };
+  return { dome, texture: tex, sun: sunU, target, bake: bakeSky };
 }

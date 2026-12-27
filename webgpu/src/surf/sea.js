@@ -22,6 +22,10 @@ import {
   sin, cos, texture, positionGeometry, positionWorld, cameraPosition, varyingProperty, equirectUV, reflect, faceDirection, time,
 } from 'three/tsl';
 import { makeDetailTexture } from './ripples.js';
+import { bedY } from './terrain.js';
+import { createWater } from '../water/index.js';
+import { SUN_DIR, SUN_COLOR, HAZE } from './sky.js';
+export { bedY };
 
 export const X_BACK = -34, X_FRONT = 34;
 export const BREAK_Z = 0;
@@ -94,9 +98,38 @@ function thinness(row) {
   }
   return out;
 }
+// The wave as a heightfield (for the shared water): for each stage, the
+// lowest crossing of the cross-section at each X, on a regular grid. Where the
+// lip curls over, that is the face under it; the lip itself is drawn by the
+// wave mesh (see `over` below).
+const M = 272;
+const X_OF = (m) => X_BACK + (m / (M - 1)) * (X_FRONT - X_BACK);
+function lowerEnvelope(row) {
+  const out = new Float32Array(M);
+  for (let m = 0; m < M; m++) {
+    const X = X_OF(m);
+    let best = Infinity;
+    for (let i = 0; i < N - 1; i++) {
+      const xa = row[i * 2], xb = row[(i + 1) * 2];
+      if ((X < xa && X < xb) || (X > xa && X > xb)) continue;
+      const t = xb === xa ? 0 : (X - xa) / (xb - xa);
+      const y = row[i * 2 + 1] + (row[(i + 1) * 2 + 1] - row[i * 2 + 1]) * t;
+      if (y < best) best = y;
+    }
+    out[m] = best === Infinity ? 0 : best;
+  }
+  return out;
+}
+function envAt(env, X) {
+  const f = ((X - X_BACK) / (X_FRONT - X_BACK)) * (M - 1);
+  if (f <= 0 || f >= M - 1) return 0;
+  const i = Math.floor(f), t = f - i;
+  return env[i] + (env[i + 1] - env[i]) * t;
+}
 function buildTable() {
   const keyRows = KEYS.map((k) => ({ b: k.b, row: resample(catmull(k.pts, 10)) }));
-  const table = new Float32Array(ROWS * N * 3);
+  const table = new Float32Array(ROWS * N * 4);
+  const heights = new Float32Array(ROWS * M);
   for (let r = 0; r < ROWS; r++) {
     const b = (r / (ROWS - 1)) * B_MAX;
     let k = 0;
@@ -107,13 +140,17 @@ function buildTable() {
     const row = new Float32Array(N * 2);
     for (let i = 0; i < N * 2; i++) row[i] = A.row[i] + (B.row[i] - A.row[i]) * t;
     const thin = thinness(row);
+    const env = lowerEnvelope(row);
+    heights.set(env, r * M);
     for (let i = 0; i < N; i++) {
-      table[(r * N + i) * 3] = row[i * 2];
-      table[(r * N + i) * 3 + 1] = row[i * 2 + 1];
-      table[(r * N + i) * 3 + 2] = thin[i];
+      table[(r * N + i) * 4] = row[i * 2];
+      table[(r * N + i) * 4 + 1] = row[i * 2 + 1];
+      table[(r * N + i) * 4 + 2] = thin[i];
+      // 1 where this point is above the heightfield: the lip, curling over.
+      table[(r * N + i) * 4 + 3] = row[i * 2 + 1] > envAt(env, row[i * 2]) + 0.03 ? 1 : 0;
     }
   }
-  return table;
+  return { table, heights };
 }
 
 // ---------- stage of each column along the crest (CPU and GPU alike) ----------
@@ -136,15 +173,7 @@ export function ampAt(w, x, b) {
 const CHOP = [[84, 41, 0.14, 0.10], [104, 23, 0.09, 0.12], [62, 12, 0.045, 0.12], [128, 6.5, 0.022, 0.10], [40, 3.6, 0.011, 0.07]]
   .map(([deg, L, A, st]) => { const a = THREE.MathUtils.degToRad(deg), k = (2 * Math.PI) / L; return { dx: Math.cos(a), dz: Math.sin(a), k, w: Math.sqrt(9.81 * k), A, st }; });
 
-// ---------- the sea floor ----------
-// Deep blue offshore, a reef shelf where the waves break, a sandy lagoon, the beach.
-export function bedY(x, z) {
-  const off = -16 + 13.2 * sstep(-110, -30, z);            // up onto the reef shelf
-  const lagoon = -0.9 * sstep(30, 70, z);                  // a little deeper in the lagoon
-  const beach = 4.2 * sstep(150, 205, z - 0.00045 * x * x); // up the beach, which curves round the bay
-  const ripple = 0.25 * Math.sin(x * 0.07 + z * 0.05) * Math.sin(x * 0.031 - z * 0.08);
-  return off + lagoon + beach + ripple;
-}
+// ---------- the sea floor (terrain.js has the JS twin) ----------
 const bedYNode = Fn(([x, z]) => {
   const off = float(-16).add(smoothstep(-110, -30, z).mul(13.2));
   const lagoon = smoothstep(30, 70, z).mul(-0.9);
@@ -153,16 +182,16 @@ const bedYNode = Fn(([x, z]) => {
   return off.add(lagoon).add(beach).add(ripple);
 });
 
-export function createSea({ sky, level = LEVELS.classic }) {
+export function createSea({ sky, level = LEVELS.classic, renderer = null, shared = true, seabed = null }) {
   const detail = makeDetailTexture();
-  const table = buildTable();
+  const { table, heights } = buildTable();
   const half = new Uint16Array(ROWS * N * 4);
-  for (let i = 0; i < ROWS * N; i++) {
-    half[i * 4] = THREE.DataUtils.toHalfFloat(table[i * 3]);
-    half[i * 4 + 1] = THREE.DataUtils.toHalfFloat(table[i * 3 + 1]);
-    half[i * 4 + 2] = THREE.DataUtils.toHalfFloat(table[i * 3 + 2]);
-    half[i * 4 + 3] = 0;
-  }
+  for (let i = 0; i < ROWS * N * 4; i++) half[i] = THREE.DataUtils.toHalfFloat(table[i]);
+  const hHalf = new Uint16Array(ROWS * M);
+  for (let i = 0; i < ROWS * M; i++) hHalf[i] = THREE.DataUtils.toHalfFloat(heights[i]);
+  const heightTex = new THREE.DataTexture(hHalf, M, ROWS, THREE.RedFormat, THREE.HalfFloatType);
+  heightTex.minFilter = heightTex.magFilter = THREE.LinearFilter;
+  heightTex.needsUpdate = true;
   const profile = new THREE.DataTexture(half, N, ROWS, THREE.RGBAFormat, THREE.HalfFloatType);
   profile.minFilter = profile.magFilter = THREE.LinearFilter;
   profile.needsUpdate = true;
@@ -253,6 +282,86 @@ export function createSea({ sky, level = LEVELS.classic }) {
     return vec4(col, alpha);
   });
 
+  const waves = [];
+  const group = new THREE.Group();
+  const wres = [];
+  // Per-wave TSL: the stage of each column, the shape, the heightfield.
+  function waveFns(u) {
+    const stage = Fn(([x]) => {
+      const ax = abs(x.sub(u.peak));
+      const before = u.pre.mul(float(1).sub(smoothstep(0, 90, ax).mul(0.4)));
+      const d = ax.sub(u.peel);
+      const shoulder = float(0.5).mul(float(1).sub(smoothstep(0, 90, d).mul(0.38)));
+      const q = d.negate();
+      const plunge = select(q.lessThan(7), q.div(7).mul(0.45).add(0.55), select(q.lessThan(21), q.sub(7).div(14).mul(0.35).add(1), min(B_MAX, q.sub(21).div(30).mul(0.65).add(1.35))));
+      const spillB = min(B_MAX, q.div(40).mul(0.75).add(1.25));
+      const broken = select(u.spill.greaterThan(0.5), spillB, plunge);
+      return select(u.peel.lessThanEqual(0), before, select(d.greaterThan(0), shoulder, broken));
+    });
+    const ampOf = (x, b) => u.fade.mul(float(1).sub(smoothstep(80, 210, abs(x.sub(u.peak))))).mul(select(b.greaterThan(1.35), float(1).sub(b.sub(1.35).div(0.65).mul(0.4)), float(1)));
+    const rowV = (b) => b.div(B_MAX).mul(ROWS - 1).add(0.5).div(ROWS);
+    // The cross-section point uu (0..1 along it) of column x: (x, y, z, thin), and its lip mask.
+    const waveAt = Fn(([x, uu]) => {
+      const b = stage(x);
+      const a = ampOf(x, b);
+      const s = texture(profile, vec2(uu.mul(N - 1).add(0.5).div(N), rowV(b))).level(0);
+      const k = mix(0.55, 1.0, a);
+      return vec4(x, s.y.mul(u.h).mul(a), u.z.add(s.x.mul(k)), s.z.mul(a));
+    });
+    const maskAt = (x, uu) => texture(profile, vec2(uu.mul(N - 1).add(0.5).div(N), rowV(stage(x)))).level(0).w;
+    // The water's height from this wave at world xz (no overhang: the face under the lip).
+    const heightNode = (xz) => {
+      const x = xz.x, b = stage(x), a = ampOf(x, b), k = mix(0.55, 1.0, a);
+      const Xs = xz.y.sub(u.z).div(k);
+      const inside = Xs.greaterThan(X_BACK).and(Xs.lessThan(X_FRONT));
+      const h = texture(heightTex, vec2(Xs.sub(X_BACK).div(X_FRONT - X_BACK).mul(M - 1).add(0.5).div(M), rowV(b))).level(0).r;
+      return select(inside, h.mul(u.h).mul(a), float(0));
+    };
+    // Whitewater on the water: the bore in front of the broken part, the trail behind it.
+    const foamNode = (p0, y, res) => {
+      const b = stage(p0.x), xr = p0.y.sub(u.z), hgt = y.div(u.h);
+      const bore = smoothstep(0.92, 1.3, b).mul(smoothstep(-4, 0, xr)).mul(float(1).sub(smoothstep(7, 12, xr)));
+      const trail = smoothstep(1.05, 1.7, b).mul(smoothstep(-32, -1, xr)).mul(select(xr.lessThan(2), float(0.75), float(0)));
+      const spill = smoothstep(0.42, 0.55, b).mul(smoothstep(0.85, 0.98, hgt)).mul(0.4);
+      const back = u.z.add(X_BACK).sub(p0.y);
+      const residue = res.mul(smoothstep(0, 4, back)).mul(exp(back.div(-40))).mul(0.6);
+      return clamp(bore.add(trail).add(spill), 0, 1).mul(clamp(hgt.mul(4).add(0.4), 0, 1)).add(residue);
+    };
+    return { stage, waveAt, maskAt, heightNode, foamNode };
+  }
+
+  const uniformsList = [];
+  for (let wi = 0; wi < WAVES; wi++) {
+    uniformsList.push({ meshX: uniform(0), z: uniform(-1e5), peak: uniform(0), peel: uniform(0), pre: uniform(0), fade: uniform(0), h: uniform(level.h), spill: uniform(level.spill ? 1 : 0) });
+    wres.push(uniform(0));
+  }
+  const fns = uniformsList.map(waveFns);
+
+  // ---------- the sea round the waves ----------
+  let water = null;
+  if (shared) {
+    // The shared photoreal water, with the waves' heightfield in it and the
+    // reef refracted from the seabed maps. The wave meshes add only the lips.
+    water = createWater({
+      renderer, quality: 'quest',
+      waves: { swells: [{ dir: [0.1, 1], length: 38, height: 0.26, steepness: 0.32 }, { dir: [-0.45, 1], length: 21, height: 0.14, steepness: 0.35 }], chop: { wind: 4.5, dir: [0.5, 1] } },
+      seabed,
+      sun: { direction: SUN_DIR, color: SUN_COLOR, intensity: 3 },
+      sky: { envMap: sky.texture, fogColor: HAZE, fogDensity: 0.0009 },
+      extraHeight: {
+        node: (xz) => { let h = float(0); for (const f of fns) h = h.add(f.heightNode(xz)); return h; },
+        js: (x, z) => extraJs(x, z),
+      },
+      extraColor: ({ position, p0, foam }) => {
+        let f = float(0);
+        for (let i = 0; i < WAVES; i++) f = f.add(fns[i].foamNode(p0, position.y, wres[i]));
+        return vec3(0.85, 0.9, 0.95).mul(clamp(f, 0, 0.9)).mul(float(1).sub(foam));
+      },
+    });
+    water.mesh.renderOrder = 0;
+    group.add(water.mesh);
+  }
+
   // ---------- the wave meshes ----------
   const cols = [];
   { let x = 0, s = 0.8; cols.push(0); while (x < 220) { x += s; if (x > 26) s *= 1.07; cols.push(x); cols.unshift(-x); } }
@@ -268,45 +377,22 @@ export function createSea({ sky, level = LEVELS.classic }) {
   }
   const SPAN = cols[cols.length - 1] - 2;
 
-  const waves = [];
-  const group = new THREE.Group();
   for (let wi = 0; wi < WAVES; wi++) {
-    const u = {
-      meshX: uniform(0), z: uniform(-999), peak: uniform(0), peel: uniform(0), pre: uniform(0), fade: uniform(0), h: uniform(level.h), spill: uniform(level.spill ? 1 : 0),
-    };
-    const stage = Fn(([x]) => {
-      const ax = abs(x.sub(u.peak));
-      const before = u.pre.mul(float(1).sub(smoothstep(0, 90, ax).mul(0.4)));
-      const d = ax.sub(u.peel);
-      const shoulder = float(0.5).mul(float(1).sub(smoothstep(0, 90, d).mul(0.38)));
-      const q = d.negate();
-      const plunge = select(q.lessThan(7), q.div(7).mul(0.45).add(0.55), select(q.lessThan(21), q.sub(7).div(14).mul(0.35).add(1), min(B_MAX, q.sub(21).div(30).mul(0.65).add(1.35))));
-      const spillB = min(B_MAX, q.div(40).mul(0.75).add(1.25));
-      const broken = select(u.spill.greaterThan(0.5), spillB, plunge);
-      return select(u.peel.lessThanEqual(0), before, select(d.greaterThan(0), shoulder, broken));
-    });
-    const waveAt = Fn(([x, uu]) => {
-      const b = stage(x);
-      const ax = abs(x.sub(u.peak));
-      const a = u.fade.mul(float(1).sub(smoothstep(80, 210, ax))).mul(select(b.greaterThan(1.35), float(1).sub(b.sub(1.35).div(0.65).mul(0.4)), float(1)));
-      const tuv = vec2(uu.mul(N - 1).add(0.5).div(N), b.div(B_MAX).mul(ROWS - 1).add(0.5).div(ROWS));
-      const s = texture(profile, tuv).level(0);
-      const k = mix(0.55, 1.0, a);
-      return vec4(x, s.y.mul(u.h).mul(a), u.z.add(s.x.mul(k)), s.z.mul(a));
-    });
-    const vN = varyingProperty('vec3', 'vN'), vFoam = varyingProperty('float', 'vFoam'), vThin = varyingProperty('float', 'vThin'), vLift = varyingProperty('float', 'vLift');
-    const mat = new THREE.MeshBasicNodeMaterial({ transparent: true, side: THREE.DoubleSide, depthWrite: true });
+    const u = uniformsList[wi], { stage, waveAt, maskAt } = fns[wi];
+    const vN = varyingProperty('vec3', 'vN'), vFoam = varyingProperty('float', 'vFoam'), vThin = varyingProperty('float', 'vThin'), vLift = varyingProperty('float', 'vLift'), vMask = varyingProperty('float', 'vMask');
+    const mat = new THREE.MeshBasicNodeMaterial({ transparent: !shared, side: THREE.DoubleSide, depthWrite: true });
     mat.positionNode = Fn(() => {
       const x = u.meshX.add(positionGeometry.x), uu = positionGeometry.y;
       const P = waveAt(x, uu), Px = waveAt(x.add(0.6), uu), Pu = waveAt(x, uu.add(1 / (N - 1)));
       const n = normalize(cross(Pu.xyz.sub(P.xyz), Px.xyz.sub(P.xyz))).toVar();
       If(length(Pu.xyz.sub(P.xyz)).lessThan(1e-4), () => { n.assign(vec3(0, 1, 0)); });
       const face = clamp(float(1).sub(n.y), 0, 1);
-      const c = chop(vec2(x, P.z), mix(1.0, 0.35, face));
+      const c = chop(vec2(x, P.z), mix(1.0, 0.35, face).mul(shared ? 0 : 1));
       const b = stage(x);
       const xr = P.z.sub(u.z), hgt = P.y.div(u.h);
       vN.assign(normalize(n.add(vec3(c.n.x, 0, c.n.y).mul(n.y))));
       vThin.assign(P.w);
+      vMask.assign(shared ? maskAt(x, uu) : float(1));
       vLift.assign(clamp(hgt.mul(1.4).sub(0.3), 0, 1).mul(smoothstep(-2, 1.5, xr)).mul(float(1).sub(smoothstep(0.9, 1.3, b))));
       const bore = smoothstep(0.92, 1.3, b).mul(smoothstep(-4, 0, xr)).mul(float(1).sub(smoothstep(7, 12, xr)));
       const trail = smoothstep(1.05, 1.7, b).mul(smoothstep(-32, -1, xr)).mul(select(xr.lessThan(2), float(0.75), float(0)));
@@ -316,78 +402,103 @@ export function createSea({ sky, level = LEVELS.classic }) {
       return P.xyz.add(c.d);
     })();
     const sh = shade(vN, vFoam, vThin, vLift);
-    mat.colorNode = sh.rgb;
-    mat.opacityNode = sh.a;
+    if (shared) {
+      // Only the lip, opaque: what shows through thin water is the lit turquoise behind it.
+      mat.colorNode = sh.rgb.mul(sh.a).add(vec3(0.05, 0.5, 0.52).mul(float(1).sub(sh.a)));
+      // Cut away near the eyes, so riding in the curl you see the tube round you, not the inside of the lip.
+      mat.opacityNode = vMask.mul(smoothstep(1.4, 2.6, length(positionWorld.sub(cameraPosition))));
+      mat.alphaTest = 0.5;
+    } else {
+      mat.colorNode = sh.rgb;
+      mat.opacityNode = sh.a;
+    }
     const mesh = new THREE.Mesh(waveGeo, mat);
     mesh.frustumCulled = false; mesh.visible = false; mesh.renderOrder = 2;
     group.add(mesh);
     waves.push({ i: wi, mesh, u, active: false, t0: 0, z0: 0, xPeak: 0, tBreak: 0, z: -999, peel: 0, pre: 0, fade: 0, h: level.h, spill: level.spill, broke: false });
   }
 
-  // ---------- the sea round the waves ----------
-  const radii = [0];
-  { let r = 0, s = 0.6; while (r < 40) { r += s; radii.push(r); } while (r < 3600) { s *= 1.07; r += s; radii.push(r); } }
-  const SEG = 128;
-  const seaGeo = new THREE.BufferGeometry();
-  {
-    const v = [0, 0, 0];
-    for (let i = 1; i < radii.length; i++) for (let j = 0; j < SEG; j++) { const a = (j / SEG) * Math.PI * 2; v.push(Math.cos(a) * radii[i], 0, Math.sin(a) * radii[i]); }
-    const idx = [], ring = (i, j) => 1 + (i - 1) * SEG + (j % SEG);
-    for (let j = 0; j < SEG; j++) idx.push(0, ring(1, j + 1), ring(1, j));
-    for (let i = 1; i < radii.length - 1; i++) for (let j = 0; j < SEG; j++) { const a = ring(i, j), b = ring(i, j + 1), c = ring(i + 1, j), d = ring(i + 1, j + 1); idx.push(a, b, c, b, d, c); }
-    seaGeo.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
-    seaGeo.setIndex(idx);
-    seaGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e5);
-  }
+  // The stand-in sea (?water=own): a polar grid round the eyes, hidden where a wave mesh is.
   const seaPos = uniform(new THREE.Vector3());
-  const wz = waves.map((w) => w.u.z), wx = waves.map((w) => w.u.meshX), wres = waves.map(() => uniform(0));
-  const sN = varyingProperty('vec3', 'sN'), sRest = varyingProperty('vec2', 'sRest');
-  const seaMat = new THREE.MeshBasicNodeMaterial({ transparent: true, side: THREE.DoubleSide, depthWrite: true });
-  seaMat.positionNode = Fn(() => {
-    const p = positionGeometry.add(seaPos).toVar();
-    sRest.assign(p.xz);
-    const dist = length(p.xz.sub(uCam.xz));
-    const c = chop(p.xz, float(1).sub(smoothstep(300, 900, dist)));
-    sN.assign(normalize(vec3(c.n.x, 1, c.n.y)));
-    return p.add(c.d);
-  })();
-  const seaShade = Fn(() => {
-    // The wave meshes draw where a wave is.
-    let inWave = float(0);
-    for (let i = 0; i < WAVES; i++) {
-      inWave = max(inWave, select(abs(sRest.y.sub(wz[i])).lessThan(X_FRONT - 0.8).and(abs(sRest.x.sub(wx[i])).lessThan(SPAN)), float(1), float(0)));
+  if (!shared) {
+    const radii = [0];
+    { let r = 0, s = 0.6; while (r < 40) { r += s; radii.push(r); } while (r < 3600) { s *= 1.07; r += s; radii.push(r); } }
+    const SEG = 128;
+    const seaGeo = new THREE.BufferGeometry();
+    {
+      const v = [0, 0, 0];
+      for (let i = 1; i < radii.length; i++) for (let j = 0; j < SEG; j++) { const a = (j / SEG) * Math.PI * 2; v.push(Math.cos(a) * radii[i], 0, Math.sin(a) * radii[i]); }
+      const idx = [], ring = (i, j) => 1 + (i - 1) * SEG + (j % SEG);
+      for (let j = 0; j < SEG; j++) idx.push(0, ring(1, j + 1), ring(1, j));
+      for (let i = 1; i < radii.length - 1; i++) for (let j = 0; j < SEG; j++) { const a = ring(i, j), b = ring(i, j + 1), c = ring(i + 1, j), d = ring(i + 1, j + 1); idx.push(a, b, c, b, d, c); }
+      seaGeo.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+      seaGeo.setIndex(idx);
+      seaGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e5);
     }
-    let foam = float(0);
-    for (let i = 0; i < WAVES; i++) {
-      const back = wz[i].add(X_BACK).sub(sRest.y);
-      foam = foam.add(wres[i].mul(smoothstep(0, 4, back)).mul(exp(back.div(-40))).mul(0.6));
-    }
-    const s = shade(sN, clamp(foam, 0, 0.8), float(0), float(0));
-    return vec4(s.rgb, select(inWave.greaterThan(0.5), float(0), s.a));
-  })();
-  seaMat.colorNode = seaShade.rgb;
-  seaMat.opacityNode = seaShade.a;
-  seaMat.alphaTest = 0.005;
-  const sea = new THREE.Mesh(seaGeo, seaMat);
-  sea.frustumCulled = false; sea.renderOrder = 1;
-  group.add(sea);
+    const wz = uniformsList.map((u) => u.z), wx = uniformsList.map((u) => u.meshX);
+    const sN = varyingProperty('vec3', 'sN'), sRest = varyingProperty('vec2', 'sRest');
+    const seaMat = new THREE.MeshBasicNodeMaterial({ transparent: true, side: THREE.DoubleSide, depthWrite: true });
+    seaMat.positionNode = Fn(() => {
+      const p = positionGeometry.add(seaPos).toVar();
+      sRest.assign(p.xz);
+      const dist = length(p.xz.sub(uCam.xz));
+      const c = chop(p.xz, float(1).sub(smoothstep(300, 900, dist)));
+      sN.assign(normalize(vec3(c.n.x, 1, c.n.y)));
+      return p.add(c.d);
+    })();
+    const seaShade = Fn(() => {
+      let inWave = float(0);
+      for (let i = 0; i < WAVES; i++) {
+        inWave = max(inWave, select(abs(sRest.y.sub(wz[i])).lessThan(X_FRONT - 0.8).and(abs(sRest.x.sub(wx[i])).lessThan(SPAN)), float(1), float(0)));
+      }
+      let foam = float(0);
+      for (let i = 0; i < WAVES; i++) {
+        const back = wz[i].add(X_BACK).sub(sRest.y);
+        foam = foam.add(wres[i].mul(smoothstep(0, 4, back)).mul(exp(back.div(-40))).mul(0.6));
+      }
+      const s2 = shade(sN, clamp(foam, 0, 0.8), float(0), float(0));
+      return vec4(s2.rgb, select(inWave.greaterThan(0.5), float(0), s2.a));
+    })();
+    seaMat.colorNode = seaShade.rgb;
+    seaMat.opacityNode = seaShade.a;
+    seaMat.alphaTest = 0.005;
+    const sea = new THREE.Mesh(seaGeo, seaMat);
+    sea.frustumCulled = false; sea.renderOrder = 1;
+    group.add(sea);
+  }
 
   // ---------- CPU ----------
-  const rows = [];
-  for (let r = 0; r < ROWS; r++) rows.push(table.subarray(r * N * 3, (r + 1) * N * 3));
+  // The ridden surface: the heightfield at the unbroken shape (stage up to 0.5).
   function rowHeight(b, X) {
     const f = (Math.min(b, 0.5) / B_MAX) * (ROWS - 1), r0 = Math.floor(f), t = f - r0;
-    let y0 = 0;
-    for (const [row, w] of [[rows[r0], 1 - t], [rows[Math.min(ROWS - 1, r0 + 1)], t]]) {
-      if (w === 0) continue;
-      let y = 0;
-      for (let i = 0; i < N - 1; i++) {
-        const xa = row[i * 3], xb = row[(i + 1) * 3];
-        if (X >= xa && X <= xb) { const k = (X - xa) / Math.max(1e-6, xb - xa); y = row[i * 3 + 1] + (row[(i + 1) * 3 + 1] - row[i * 3 + 1]) * k; break; }
-      }
-      y0 += y * w;
+    const g = ((X - X_BACK) / (X_FRONT - X_BACK)) * (M - 1);
+    if (g <= 0 || g >= M - 1) return 0;
+    const i = Math.floor(g), s = g - i;
+    const r1 = Math.min(ROWS - 1, r0 + 1);
+    const a0 = heights[r0 * M + i] + (heights[r0 * M + i + 1] - heights[r0 * M + i]) * s;
+    const a1 = heights[r1 * M + i] + (heights[r1 * M + i + 1] - heights[r1 * M + i]) * s;
+    return a0 + (a1 - a0) * t;
+  }
+  // The drawn heightfield (any stage), for the shared water's CPU twin.
+  function envHeight(b, X) {
+    const f = (Math.min(b, B_MAX) / B_MAX) * (ROWS - 1), r0 = Math.min(ROWS - 2, Math.floor(f)), t = f - r0;
+    const g = ((X - X_BACK) / (X_FRONT - X_BACK)) * (M - 1);
+    if (g <= 0 || g >= M - 1) return 0;
+    const i = Math.floor(g), s = g - i;
+    const a0 = heights[r0 * M + i] + (heights[r0 * M + i + 1] - heights[r0 * M + i]) * s;
+    const a1 = heights[(r0 + 1) * M + i] + (heights[(r0 + 1) * M + i + 1] - heights[(r0 + 1) * M + i]) * s;
+    return a0 + (a1 - a0) * t;
+  }
+  function extraJs(x, z) {
+    let y = 0;
+    for (const w of waves) {
+      if (!w.active) continue;
+      const b = stageAt(w, x), amp = ampAt(w, x, b), k = 0.55 + 0.45 * amp;
+      const Xs = (z - w.z) / k;
+      if (Xs <= X_BACK || Xs >= X_FRONT) continue;
+      y += envHeight(b, Xs) * w.h * amp;
     }
-    return y0;
+    return y;
   }
   let t = 0;
   function chopAt(x, z) {
@@ -404,6 +515,7 @@ export function createSea({ sky, level = LEVELS.classic }) {
     return sample;
   }
   function heightAt(x, z) {
+    if (water) return water.heightAt(x, z);
     let y = chopAt(x, z);
     for (const w of waves) {
       if (!w.active) continue;
@@ -421,27 +533,29 @@ export function createSea({ sky, level = LEVELS.classic }) {
     return w;
   }
   function setLevel(l) { level = l; }
-  function update(camPos, now) {
+  const fw = { time: 0, head: null };
+  function update(camPos, now, head = null) {
     t = now;
     uCam.value.copy(camPos);
     seaPos.value.set(Math.round(camPos.x / 0.6) * 0.6, 0, Math.round(camPos.z / 0.6) * 0.6);
     const meshX = Math.round(camPos.x / 0.7) * 0.7;
     for (const w of waves) {
-      if (!w.active) { w.u.z.value = -1e5; wres[w.i].value = 0; continue; }
+      if (!w.active) { w.u.z.value = -1e5; w.u.fade.value = 0; wres[w.i].value = 0; continue; }
       w.z = w.z0 + level.c * (now - w.t0);
       w.peel = Math.max(0, level.peel * (now - w.tBreak));
       w.broke = now >= w.tBreak;
       w.pre = 0.5 * sstep(BREAK_Z - 120, BREAK_Z, w.z);
       w.fade = sstep(w.z0, w.z0 + 45, w.z) * (1 - sstep(BREAK_Z + 105, BREAK_Z + 165, w.z));
-      if (w.z > BREAK_Z + 170) { w.active = false; w.mesh.visible = false; w.u.z.value = -1e5; continue; }
+      if (w.z > BREAK_Z + 170) { w.active = false; w.mesh.visible = false; w.u.z.value = -1e5; w.u.fade.value = 0; continue; }
       const u = w.u;
       u.meshX.value = meshX; u.z.value = w.z; u.peak.value = w.xPeak; u.peel.value = w.broke ? Math.max(0.001, w.peel) : 0; u.pre.value = w.pre; u.fade.value = w.fade;
       wres[w.i].value = w.broke ? Math.min(1, (now - w.tBreak) / 4) * w.fade : 0;
     }
+    if (water) { fw.time = now; fw.head = head; water.update(fw); }
   }
 
   return {
-    group, waves, detail, uUnder, bedYNode,
+    group, waves, detail, uUnder, bedYNode, water,
     get level() { return level; },
     spawn, update, heightAt, surfaceOn, setLevel, stageAt, ampAt,
   };

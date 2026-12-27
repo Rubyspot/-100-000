@@ -27,6 +27,7 @@ const SWING = 0.105;       // metres to each side
 const SWING_SEC = 1.85;    // there and back
 const TILT = 0.62;         // radians at the end of a swing
 const LEAN = 0.4;          // it leans this much toward the player, so its face shows
+const LEAN_LOW = 0.2;      // and this much more once it is below their eyes, where it is caught
 const REST = 0.05;         // this close to the lowest height it counts as down
 
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
@@ -68,7 +69,8 @@ export function createBill({ parent, url, light }) {
 
   // The shape: how much it is rolled (1/m) at the middle and how that changes
   // along it (1/m2), and the direction it is rolled in (radians off its length).
-  const shape = { bend: 2, slope: 0, turn: 0.12, weight: 0, bendV: 0, slopeV: 0, weightV: 0, free: HALF_L, side: 0 };
+  // Two holders that hold it each their own way twist it (rad/m, from `twistAt`).
+  const shape = { bend: 2, slope: 0, turn: 0.12, weight: 0, bendV: 0, slopeV: 0, weightV: 0, free: HALF_L, side: 0, twist: 0, twistAt: 0 };
   // Rolled paper, along the direction of the roll: place and slope.
   const REACH = HALF_L + HALF_W * 0.6, tab = { s: new Float32Array(STEPS + 1), z: new Float32Array(STEPS + 1), a: new Float32Array(STEPS + 1) };
   function roll() {
@@ -109,6 +111,11 @@ export function createBill({ parent, url, light }) {
     if (normal) {
       const sa = Math.sin(a);
       normal.set(-sa * ct - foldA(x), -sa * st, Math.cos(a)).normalize();
+    }
+    if (shape.twist) {
+      const by = shape.twist * (x - shape.twistAt), c = Math.cos(by), n = Math.sin(by), { y: oy, z: oz } = out;
+      out.y = oy * c - oz * n; out.z = oy * n + oz * c;
+      if (normal) { const { y: ny, z: nz } = normal; normal.y = ny * c - nz * n; normal.z = ny * n + nz * c; }
     }
     return out;
   }
@@ -170,9 +177,9 @@ export function createBill({ parent, url, light }) {
   const state = {
     mode: 'none',            // none | blown | fall | held
     t: 0, seed: 0, phase: 0, y: 0, sink: 0, lowest: 0, since: 0, atLowest: 0, roll: 0, rollAt: 0,
-    column: new THREE.Vector3(), toPlayer: new THREE.Vector3(0, 0, 1), centre: new THREE.Vector3(), centreV: new THREE.Vector3(), swingAngle: 0,
+    column: new THREE.Vector3(), toPlayer: new THREE.Vector3(0, 0, 1), eyes: 1.6, centre: new THREE.Vector3(), centreV: new THREE.Vector3(), swingAngle: 0,
     gust: new THREE.Vector3(), gustV: new THREE.Vector3(),
-    grip: null, ease: 1, easeSec: 0.2, u: 0, v: 0, taut: 0,
+    grip: null, ease: 1, easeSec: 0.2, u: 0, v: 0, taut: 0, twist: 0,
     to: new THREE.Vector3(), left: 0, blowSec: 1, side: 1,
   };
   const velocity = new THREE.Vector3(), last = new THREE.Vector3(), accel = new THREE.Vector3(), lastV = new THREE.Vector3();
@@ -200,9 +207,11 @@ export function createBill({ parent, url, light }) {
     if (!keep) state.seed = Math.random() * 10;
     state.phase = -Math.PI / 2 + 0.6;
     state.roll = 0;
-    // It rolls over once, somewhere in the middle of the fall.
-    state.rollAt = keep ? 1e9 : 1.5 + Math.random() * 1.1;
+    // It rolls over once, still above the player's eyes: where they catch it,
+    // it only rocks, its face to them.
+    state.rollAt = keep ? 1e9 : 0.4 + Math.random() * 0.5;
     state.gust.set(0, 0, 0); state.gustV.set(0, 0, 0);
+    state.twist = 0;
     shape.weight = 0;
     root.visible = true;
   }
@@ -260,7 +269,7 @@ export function createBill({ parent, url, light }) {
   // with `along` pointing from the grip over the rest of the note.
   function hold(grip, u, v, { seconds = 0.2 } = {}) {
     state.mode = 'held';
-    state.grip = grip; state.u = u; state.v = v; state.taut = 0;
+    state.grip = grip; state.u = u; state.v = v; state.taut = 0; state.twist = 0;
     from.pos.copy(root.position); from.quat.copy(root.quaternion);
     state.ease = 0; state.easeSec = seconds;
     root.visible = true;
@@ -318,12 +327,14 @@ export function createBill({ parent, url, light }) {
     else if (s.roll > 0 && s.roll < 1) s.roll = Math.min(1, s.roll + dt / 1.05);
     const over = smooth(s.roll) * Math.PI * 2;
     // Across the swing lies its length; it leans a little to the player, so
-    // its face shows. Up at the outer end of each swing.
-    const tilt = TILT * grow * sn * (0.8 + 0.25 * drift(s.since, s.seed + 3)) + over;
+    // its face shows. Up at the outer end of each swing, a little less so at
+    // the near one, which would turn its back to the player.
+    const tilt = TILT * grow * sn * (0.86 + 0.14 * sn) * (0.8 + 0.25 * drift(s.since, s.seed + 3)) + over;
     pose.quat.setFromRotationMatrix(_m.makeBasis(_c.set(-_d.z, 0, _d.x), _d, Y));
     pose.quat.multiply(_q.setFromAxisAngle(X, tilt));
     pose.quat.multiply(_q.setFromAxisAngle(Y, 0.24 * drift(s.since * 1.6, s.seed + 4) + 0.12 * cs));
-    pose.quat.premultiply(_q.setFromAxisAngle(_c.crossVectors(Y, s.toPlayer).normalize(), LEAN));
+    const lean = LEAN + LEAN_LOW * smooth((s.eyes + 0.05 - s.y) / 0.25);
+    pose.quat.premultiply(_q.setFromAxisAngle(_c.crossVectors(Y, s.toPlayer).normalize(), lean));
   }
 
   const spring = (value, speed, target, hz, ring, dt) => {
@@ -384,6 +395,8 @@ export function createBill({ parent, url, light }) {
     [shape.bend, shape.bendV] = spring(shape.bend, shape.bendV, bend, state.mode === 'held' ? 4.2 : 1.7, 0.24, dt);
     [shape.slope, shape.slopeV] = spring(shape.slope, shape.slopeV, slope, 2.2, 0.3, dt);
     [shape.weight, shape.weightV] = spring(shape.weight, shape.weightV, weight, 3.6, 0.2, dt);
+    shape.twist = damp(shape.twist, state.twist, 26, dt);
+    if (Math.abs(shape.twist) < 0.02) shape.twist = 0;
     shape.bend = THREE.MathUtils.clamp(shape.bend, -11, 11);
     shape.slope = THREE.MathUtils.clamp(shape.slope, -70, 70);
     shape.weight = THREE.MathUtils.clamp(shape.weight, -30, 30);
@@ -407,11 +420,14 @@ export function createBill({ parent, url, light }) {
     // sheet for the grip.
     set taut(k) { state.taut = k; },
     slip(u) { state.u = u; },
+    // Twisted along its length (radians a metre) from where it is gripped.
+    twist(by) { state.twist = by; shape.twistAt = state.u; },
     // Where the falling bill comes down, and how low.
     set column(p) { state.column.copy(p); },
     set lowest(y) { state.lowest = y; },
-    // The way it swings (radians, round y), and where the player is from it.
-    swing(angle, toPlayer) { state.swingAngle = angle; state.toPlayer.copy(toPlayer).setY(0).normalize(); },
+    // The way it swings (radians, round y), where the player is from it, and
+    // how high their eyes are.
+    swing(angle, toPlayer, eyes) { state.swingAngle = angle; state.toPlayer.copy(toPlayer).setY(0).normalize(); state.eyes = eyes; },
     // Air pushed at it by a hand or a wing at `at`, moving at `v`.
     blow(at, v, dt, reach = 0.28) {
       if (state.mode !== 'fall') return;

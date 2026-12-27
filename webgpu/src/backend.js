@@ -31,6 +31,14 @@ export async function pickBackend(params) {
     backend = 'webgpu-gl'; why = 'this browser has no WebGPU';
   } else if (xrModes.length && !hasXrGpu) {
     backend = 'webgpu-gl'; why = 'WebGPU is here, but not inside WebXR yet';
+  } else if (xrModes.length) {
+    // On hold (Dec 25): WebGPU sessions draw since core/xr-webgpu.js (three
+    // r187 recorded each eye in a render bundle, which can't set the stencil
+    // reference the portal needs), but only an emulator has run them, and
+    // three foveates its own buffer only on WebGL2, so WebGPU may be slower
+    // on a Quest. Headsets get WebGL2 until a real one has measured
+    // ?gpu=webgpu, which still tries WebGPU.
+    backend = 'webgpu-gl'; why = 'WebGL2 in headsets until WebGPU is measured on one';
   } else {
     backend = 'webgpu'; why = xrModes.length ? 'WebGPU in WebXR' : 'WebGPU';
   }

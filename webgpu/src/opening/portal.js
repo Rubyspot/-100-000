@@ -13,8 +13,8 @@
 // are cut off cleanly by the wall while they pass through it.
 import * as THREE from 'three/webgpu';
 import {
-  Fn, abs, atan, attribute, cameraPosition, clamp, cos, cross, dot, exp, float, floor, fract, hash, instanceIndex,
-  instancedBufferAttribute, length, max, min, mix, normalize, positionGeometry, pow, select, sin, sqrt, step,
+  Fn, If, abs, atan, attribute, cameraPosition, clamp, cos, cross, dot, exp, float, floor, fract, hash, instanceIndex,
+  instancedBufferAttribute, interleavedGradientNoise, length, max, min, mix, normalize, positionGeometry, pow, screenCoordinate, select, sin, sqrt, step,
   uint, uniform, varying, vec2, vec3, vec4,
 } from 'three/tsl';
 
@@ -34,7 +34,17 @@ export const GLOW = {
   blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
   blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
 };
-export const glowOut = (rgb, cover = 0.5) => vec4(rgb, clamp(max(rgb.x, max(rgb.y, rgb.z)).mul(cover), 0, 1));
+// The real room is dimmed by a black sheet over it, this dense. Three adds the
+// light to the sheet and turns the sum into sRGB; with ?direct=1
+// (core/direct.js) each does that alone, and faint light on the sheet would
+// come out less than half as bright. It is made up for here.
+const sheet = uniform(0);
+export const lightOut = Fn(([rgb, alpha], builder) => {
+  if (!builder.context.getOutput) return vec4(rgb, alpha);
+  const a = max(alpha, 0.0001);
+  return vec4(rgb.mul(pow(mix(sheet, 1, a).div(a), 1.2)), alpha);
+});
+export const glowOut = (rgb, cover = 0.5) => lightOut(rgb, clamp(max(rgb.x, max(rgb.y, rgb.z)).mul(cover), 0, 1));
 
 export const WHITE_HOT = vec3(1.0, 0.90, 0.68), GOLD = vec3(1.0, 0.58, 0.14), EMBER = vec3(1.0, 0.20, 0.03);
 export const PINK = vec3(1.0, 0.09, 0.36);
@@ -73,13 +83,21 @@ export function createPortal({ parent }) {
     stencilWrite: true, stencilRef: 1, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp,
   }));
   mask.renderOrder = -100;
-  const wall = new THREE.Mesh(new THREE.RingGeometry(1, 9, segments, 1), new THREE.MeshBasicMaterial({
-    colorWrite: false, depthWrite: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 4,
-  }));
-  wall.renderOrder = -99;
   const holeFrame = new THREE.Group(); // scaled to the hole's radius
-  holeFrame.add(mask, wall);
-  group.add(holeFrame);
+  holeFrame.add(mask);
+  // The wall, from the hole's edge to nine radii out. All there from the first
+  // spark on, when there is no hole: the gull is on her way behind it already.
+  const wallDepth = new THREE.MeshBasicNodeMaterial({
+    colorWrite: false, depthWrite: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 4,
+  });
+  {
+    const angle = positionGeometry.x.mul(Math.PI * 2), r = mix(u.hole, float(9), positionGeometry.y.mul(0.5).add(0.5)).mul(u.radius);
+    wallDepth.positionNode = u.center.add(u.right.mul(cos(angle).mul(r))).add(up.mul(sin(angle).mul(r)));
+  }
+  const wall = new THREE.Mesh(strip(segments), wallDepth);
+  wall.frustumCulled = false;
+  wall.renderOrder = -99;
+  group.add(holeFrame, wall);
 
   // ---------- the arms and the ring ----------
 
@@ -285,7 +303,7 @@ export function createPortal({ parent }) {
     const heat = clamp(vHeat, 0, 1);
     const hue = mix(mix(EMBER, GOLD, clamp(heat.mul(2), 0, 1)), WHITE_HOT, clamp(heat.mul(2.6).sub(1.5), 0, 1));
     const k = line.mul(along).mul(vCore.z).mul(heat.mul(1.6).add(0.5)).mul(u.level);
-    sparkMaterial.colorNode = glowOut(hue.mul(k).mul(2.4), 0.2); // hardly covers: a spark in front of a bright sky must not look dark
+    sparkMaterial.colorNode = glowOut(hue.mul(k).mul(4.2), 0.2); // hardly covers: a spark in front of a bright sky must not look dark
   }
   const sparks = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), sparkMaterial);
   sparks.count = SPARKS;
@@ -330,27 +348,36 @@ export function createPortal({ parent }) {
     const reach = 2.7;
     wallMaterial.positionNode = u.center.add(u.right.mul(q.x.mul(u.radius).mul(reach))).add(up.mul(q.y.mul(u.radius).mul(reach))).add(u.normal.mul(0.004));
     const v = varying(q, 'vWall');
-    const r = length(v).mul(reach).toVar(); // in radii
-    const angle = atan(v.y, v.x);
-    const tip = max(headTsl(age), u.hole);
-    const out = max(r.sub(tip), 0).mul(u.radius); // metres outside the light
-    const sweep = pow(sin(angle.sub(spinTsl(age)).mul(ARMS)).mul(0.5).add(0.5), 2).mul(clamp(r.sub(0.35).mul(2), 0, 1)).mul(0.35).add(0.75);
-    const flick = sin(u.time.mul(13)).mul(sin(u.time.mul(7.3))).mul(0.07).add(0.95);
-    const near = exp(out.div(-0.075)).mul(0.62).add(exp(out.div(-0.30)).mul(0.20)).mul(clamp(r.sub(tip).mul(14).add(1), 0, 1));
-    // Inside, each arm trails its light behind it.
-    const k = clamp(float(1).sub(r.sub(u.hole).div(max(tip.sub(u.hole), 0.03))), 0, 1);
-    const turn = fract(angle.sub(spinTsl(age)).div(Math.PI * 2 / ARMS).add(k.mul(ARMS)));
-    const trail = exp(float(1).sub(turn).mul(-3.4)).add(exp(turn.mul(-16)));
-    const drawing = float(1).sub(clamp(u.hole.sub(0.8).mul(5), 0, 1));
-    const inside = trail.mul(pow(float(1).sub(k), 0.9)).mul(0.62).mul(clamp(tip.sub(r).mul(18), 0, 1)).mul(drawing);
-    const edge = clamp(float(reach).sub(r).div(0.9), 0, 1);
-    const fade = edge.mul(edge).mul(float(3).sub(edge.mul(2)));
-    const inAir = mix(float(0.4), float(1), u.solid);
-    const light = near.mul(sweep).mul(u.solid).add(inside.mul(inAir)).mul(flick).mul(fade).mul(u.level);
-    // The wall also darkens a little around the light, as a camera turning
-    // down for it would show it: on a white wall the gold needs that.
-    const shade = clamp(tip.sub(r).mul(4).add(0.5), 0, 1).mul(0.20).add(exp(out.div(-0.45)).mul(0.30)).mul(fade).mul(u.level).mul(u.solid).mul(clamp(age.mul(4), 0, 1));
-    wallMaterial.colorNode = vec4(mix(GOLD, vec3(1.0, 0.42, 0.10), clamp(out.mul(3), 0, 1)).mul(light), shade);
+    wallMaterial.colorNode = Fn(() => {
+      const r = length(v).mul(reach).toVar(); // in radii
+      const angle = atan(v.y, v.x).toVar();
+      const tip = max(headTsl(age), u.hole).toVar();
+      const out = max(r.sub(tip), 0).mul(u.radius).toVar(); // metres outside the light
+      const sweep = pow(sin(angle.sub(spinTsl(age)).mul(ARMS)).mul(0.5).add(0.5), 2).mul(clamp(r.sub(0.35).mul(2), 0, 1)).mul(0.35).add(0.75);
+      const flick = sin(u.time.mul(13)).mul(sin(u.time.mul(7.3))).mul(0.07).add(0.95);
+      const near = exp(out.div(-0.075)).mul(0.62).add(exp(out.div(-0.30)).mul(0.20)).mul(clamp(r.sub(tip).mul(14).add(1), 0, 1));
+      const light = near.mul(sweep).mul(u.solid).toVar();
+      // Inside, each arm trails its light behind it, until the hole is open.
+      If(u.hole.lessThan(1), () => {
+        const k = clamp(float(1).sub(r.sub(u.hole).div(max(tip.sub(u.hole), 0.03))), 0, 1);
+        const turn = fract(angle.sub(spinTsl(age)).div(Math.PI * 2 / ARMS).add(k.mul(ARMS)));
+        const trail = exp(float(1).sub(turn).mul(-3.4)).add(exp(turn.mul(-16)));
+        const drawing = float(1).sub(clamp(u.hole.sub(0.8).mul(5), 0, 1));
+        const inside = trail.mul(pow(float(1).sub(k), 0.9)).mul(0.62).mul(clamp(tip.sub(r).mul(18), 0, 1)).mul(drawing);
+        light.addAssign(inside.mul(mix(float(0.4), float(1), u.solid)));
+      });
+      const edge = clamp(float(reach).sub(r).div(0.9), 0, 1);
+      const fade = edge.mul(edge).mul(float(3).sub(edge.mul(2))).mul(u.level).toVar();
+      // The wall also darkens a little around the light, as a camera turning
+      // down for it would show it: on a white wall the gold needs that.
+      const shade = clamp(tip.sub(r).mul(4).add(0.5), 0, 1).mul(0.20).add(exp(out.div(-0.45)).mul(0.30)).mul(fade).mul(u.solid).mul(clamp(age.mul(4), 0, 1)).toVar();
+      const color = mix(GOLD, vec3(1.0, 0.42, 0.10), clamp(out.mul(3), 0, 1)).mul(light.mul(flick).mul(fade)).toVar();
+      // So wide and soft a light shows the 256 steps of the headset's picture
+      // as rings. Each pixel is up to half a step off, which dissolves them.
+      const grain = interleavedGradientNoise(screenCoordinate.xy).sub(0.5).div(255).toVar();
+      color.mulAssign(grain.mul(2).div(sqrt(max(color.x.mul(shade).mul(mix(sheet, 1, shade)), 0.00001))).add(1)); // red is the brightest of it
+      return lightOut(color, max(shade.sub(grain.mul(1.4).mul(clamp(fade.mul(30), 0, 1))), 0));
+    })();
   }
   const spill = new THREE.Mesh(new THREE.CircleGeometry(1, 64), wallMaterial);
   spill.frustumCulled = false;
@@ -358,12 +385,11 @@ export function createPortal({ parent }) {
   group.add(spill);
 
   // The room's lights go down a little while the portal burns.
-  const dimLevel = uniform(0);
   const dimMaterial = new THREE.MeshBasicNodeMaterial({
     ...GLOW, depthTest: false, stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc,
   });
   dimMaterial.vertexNode = vec4(positionGeometry.xy.mul(2), 0.5, 1);
-  dimMaterial.colorNode = vec4(vec3(0), dimLevel);
+  dimMaterial.colorNode = vec4(vec3(0), sheet);
   const dim = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), dimMaterial);
   dim.frustumCulled = false;
   dim.renderOrder = -60;
@@ -427,8 +453,8 @@ export function createPortal({ parent }) {
       holeFrame.visible = hole > 0.001;
     },
     // 0: the room as it is; 1: black.
-    set dim(v) { dimLevel.value = v; dim.visible = v > 0.004; },
-    get dim() { return dimLevel.value; },
+    set dim(v) { sheet.value = v; dim.visible = v > 0.004; },
+    get dim() { return sheet.value; },
     set level(v) { u.level.value = v; },
     get level() { return u.level.value; },
     get hole() { return u.hole.value; },

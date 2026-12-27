@@ -123,7 +123,7 @@ export async function createSplatWorld({
     janeRoot.add(anchor);
     return {
       name, fit, anchor, unit: 1 / k,
-      form: uniform(WAVE_END), gone: uniform(WAVE_START),
+      form: uniform(WAVE_START), gone: uniform(WAVE_START),
       visible: false, item: null, state: 'loading',
     };
   });
@@ -263,6 +263,9 @@ export async function createSplatWorld({
     for (let j = Math.min(i, poses.length) - 1; j >= 0; j--) if (poses[j].state !== 'failed') return j;
     return -1;
   };
+  // A pose that is out of use is left with form at WAVE_START, where none of it
+  // shows: on WebGL2 the order found for an older collection, with that pose
+  // in it, can still be drawn (or even be made) after she has changed.
   function set(pose, { visible, form, gone }) {
     if (visible !== undefined && visible !== pose.visible) { pose.visible = visible; dirty = true; }
     if (form !== undefined) pose.form.value = form;
@@ -285,7 +288,7 @@ export async function createSplatWorld({
       if (k < 0) return;
       if (poses[k].state === 'loading') { whenLoaded(k, show); return; }
       st.want = null;
-      poses.forEach((p, j) => set(p, { visible: j === k, form: w.form ? WAVE_START : WAVE_END, gone: WAVE_START }));
+      poses.forEach((p, j) => set(p, { visible: j === k, form: j === k && !w.form ? WAVE_END : WAVE_START, gone: WAVE_START }));
       st.current = k;
       st.chain = w.then;
       st.ended = false;
@@ -312,7 +315,7 @@ export async function createSplatWorld({
   function hide() {
     st.want = null;
     st.mode = 'hidden';
-    poses.forEach((p) => set(p, { visible: false, form: WAVE_END, gone: WAVE_START }));
+    poses.forEach((p) => set(p, { visible: false, form: WAVE_START, gone: WAVE_START }));
   }
 
   function update(t) {
@@ -343,7 +346,7 @@ export async function createSplatWorld({
       b.form.value = wave((e - lag) / morph);
       if (e >= morph + lag) {
         set(b, { visible: true, form: WAVE_END });
-        set(a, { visible: false, gone: WAVE_START, form: WAVE_END });
+        set(a, { visible: false, gone: WAVE_START, form: WAVE_START });
         st.current = st.next;
         st.next = nextOf(st.current);
         st.mode = st.next >= 0 ? 'hold' : 'still';
@@ -359,7 +362,7 @@ export async function createSplatWorld({
   function freeze(what, u, i = 0) {
     st.want = null;
     st.mode = 'frozen';
-    poses.forEach((p) => set(p, { visible: false }));
+    poses.forEach((p) => set(p, { visible: false, form: WAVE_START, gone: WAVE_START }));
     const a = poses[i], b = poses[i + 1];
     if (what === 'form' || !b) {
       set(a, { visible: true, form: wave(u), gone: WAVE_START });

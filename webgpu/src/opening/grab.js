@@ -122,6 +122,15 @@ export function createGrab({ parent, toRoom, element = null }) {
     return true;
   }
 
+  // Without fingers to go by the note is held at the hand's own end, its face
+  // to the player, and points across to the other side, a little up.
+  function acrossTo(h) {
+    const { normal, along } = h;
+    along.set(normal.z, 0, -normal.x).normalize().multiplyScalar(h.side === 'left' ? 1 : -1);
+    along.y = 0.32;
+    along.addScaledVector(normal, -along.dot(normal)).normalize();
+  }
+
   function readPointer(h, frame, ref) {
     const { source } = h;
     const aim = frame.getPose(source.targetRaySpace, ref);
@@ -136,7 +145,7 @@ export function createGrab({ parent, toRoom, element = null }) {
       if (grip) h.at.setFromMatrixPosition(_m.fromArray(grip.transform.matrix).premultiply(toRoom));
       else h.at.copy(h.ray.origin).addScaledVector(h.ray.direction, 0.5);
       h.normal.subVectors(eye, h.at).normalize();
-      h.along.set(0, 1, 0).addScaledVector(h.normal, -h.normal.y).normalize();
+      acrossTo(h);
       h.closed = true; // it is only there while the fingers are together
     } else if (h.kind === 'controller') {
       // Held out at the controller's nose, its face to the player.
@@ -181,8 +190,7 @@ export function createGrab({ parent, toRoom, element = null }) {
       for (const [key, h] of sources) if (!h.seen && h.kind !== 'hand') sources.delete(key); // a gaze pinch is a new source each time
     } else sources.clear();
     if (screen.down) list.push(screen.state);
-    drawHand(0, hands[0]);
-    drawHand(1, hands[1]);
+    if (occluder.visible) { drawHand(0, hands[0]); drawHand(1, hands[1]); }
     return list;
   }
 
@@ -201,7 +209,7 @@ export function createGrab({ parent, toRoom, element = null }) {
     s.ray.direction.copy(_a.unproject(cam)).sub(s.ray.origin).normalize();
     s.at.copy(s.ray.origin).addScaledVector(s.ray.direction, 0.48);
     s.normal.copy(s.ray.direction).negate();
-    s.along.set(0.25, 1, 0).addScaledVector(s.normal, -s.normal.dot(_b.set(0.25, 1, 0))).normalize();
+    acrossTo(s);
   };
   const onDown = (e) => { aimAt(e); screen.down = true; screen.state.closed = true; screen.state.closing = 0; };
   const onMove = (e) => { if (screen.down) aimAt(e); };
@@ -209,6 +217,7 @@ export function createGrab({ parent, toRoom, element = null }) {
   element?.addEventListener('pointerdown', onDown);
   addEventListener('pointermove', onMove);
   addEventListener('pointerup', onUp);
+  addEventListener('pointercancel', onUp);
 
   // ---------- catching ----------
 
@@ -247,7 +256,7 @@ export function createGrab({ parent, toRoom, element = null }) {
     let gu = u, gv = v;
     if (how !== 'palm') {
       gu = (u < 0 ? -1 : 1) * 0.0615; gv = THREE.MathUtils.clamp(v, -0.014, 0.014);
-      if (how === 'screen' || how === 'gaze') { gu = -0.0615; gv = 0; }
+      if (how === 'screen' || how === 'gaze') { gu = h.side === 'left' ? -0.0615 : 0.0615; gv = 0; }
     }
     // Which face the player sees stays the one they saw.
     bill.normalAt(gu, gv, _a);
@@ -306,6 +315,7 @@ export function createGrab({ parent, toRoom, element = null }) {
       element?.removeEventListener('pointerdown', onDown);
       removeEventListener('pointermove', onMove);
       removeEventListener('pointerup', onUp);
+      removeEventListener('pointercancel', onUp);
       parent.remove(occluder);
       ball.dispose(); bone.dispose(); hidden.dispose();
       for (const { balls, bones } of drawn) { balls.dispose(); bones.dispose(); }
