@@ -430,9 +430,9 @@ def enlarge_eyes():
     """The eyeballs sit a little deep and low in the sockets: scale each up
     about its centre and nudge it outward so a thin even ring shows."""
     ob = OBJS['GullEyes']
-    S = float(os.environ.get('EYES', 1.08))
-    out = float(os.environ.get('EYEOUT', 0.0006))
-    up = float(os.environ.get('EYEUP', 0.0004))
+    S = float(os.environ.get('EYES', 1.06))
+    out = float(os.environ.get('EYEOUT', 0.0))
+    up = float(os.environ.get('EYEUP', -0.0005))
     P = np.array([C.T @ np.array(v.co) for v in ob.data.vertices])
     for sgn in (1, -1):
         m = np.sign(P[:, 0]) == sgn
