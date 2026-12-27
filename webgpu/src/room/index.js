@@ -184,12 +184,16 @@ export function createRoom(ctx) {
   async function warmSorting() {
     if (!world?.splats.prepare || world.jane.mode !== 'hidden') return;
     const { splats, jane } = world, cam = forSession(renderer, ctx.camera);
-    for (const [state, at] of [['room'], ['form', 1], ['morph', 0]]) {
+    // Every pose file has its own generator, so its own sorting programs:
+    // each pose turning into the next brings the next one's in (Dec 27: her
+    // last pose made its programs when she changed into it, mid-room).
+    const states = [['room'], ['form', 1, 0], ...poses.slice(1).map((_, i) => ['morph', 0, i])];
+    for (const [state, at, i] of states) {
       if (root.visible) return;
-      if (state !== 'room') jane.freeze(state, at, 0);
+      if (state !== 'room') jane.freeze(state, at, i);
       splats.prepare(cam);
       // WebGL2: a worker finds the order first; only then do the rest run.
-      for (let i = 0; !ctx.isWebGPU && i < 60 && splats.viewFor(cam).order?.collection !== splats.collection; i++) {
+      for (let k = 0; !ctx.isWebGPU && k < 60 && splats.viewFor(cam).order?.collection !== splats.collection; k++) {
         await new Promise((r) => setTimeout(r, 50));
         if (root.visible) return;
         splats.prepare(cam);
