@@ -55,6 +55,7 @@ export function createJetski(ctx) {
     built = true; reset(); race.state = 'off'; place(0.016, false);
     // Everything that will ever show is compiled now, not on its first frame in the headset.
     const hid = []; scene.traverse((o) => { if (!o.visible) { hid.push(o); o.visible = true; } }); const cam = new THREE.PerspectiveCamera(90, 1, 0.05, 6000); holder.add(cam); cam.position.y = eyeY; hud.mount(cam); scene.updateMatrixWorld(true);
+    try { await wake.compile(); } catch (e) { console.warn('jetski: compile wake', e); }
     try { await renderer.compileAsync(scene, cam); } catch (e) { console.warn('jetski: compile', e); }
     hud.unmount(); cam.removeFromParent(); for (const o of hid) o.visible = false; return api;
   })();
@@ -156,7 +157,7 @@ export function createJetski(ctx) {
     // The view follows the hull's height, jumps included, without its jitter.
     viewY += (REST + (c.y - REST) * O.heave - viewY) * (step ? Math.min(1, dt * 14) : 1); holder.position.set(c.x, viewY, c.z); holder.rotation.y = c.yaw; holder.updateMatrixWorld(true);
     eye.set(0, eyeY, 0).applyMatrix4(holder.matrixWorld); if (active) ctx.camera.getWorldDirection(dir); else dir.set(-Math.sin(c.yaw), 0, -Math.cos(c.yaw)); const l = Math.hypot(dir.x, dir.z) || 1; dir.x /= l; dir.z /= l; if (f0.xr && l < 0.3) dir.set(-Math.sin(c.yaw), 0, -Math.cos(c.yaw));
-    env.dome.position.copy(eye); land.update(eye); plants.update(eye); water.update(eye, crafts); props.update(now, step ? dt : 0, eye, dir, water); if (janeSplat) { janeSplat.show(Math.hypot(jane.c.x - eye.x, jane.c.z - eye.z) < 170); }
+    env.dome.position.copy(eye); land.update(eye); plants.update(eye); water.update(eye, crafts, dir, l); props.update(now, step ? dt : 0, eye, dir, water); const away = Math.hypot(jane.c.x - eye.x, jane.c.z - eye.z); jane.ski.lod(away); if (janeSplat) { janeSplat.show(away < 170); }
     if (step) { wake.update(dt, eye, crafts); spray.craft('p', dt, c, water, me.ski.light.value.y); spray.craft('j', dt, jane.c, water, jane.ski.light.value.y, 0.7); spray.update(dt, now); }
   }
   // Hands: tracked ones slide onto the grip they hold; with controllers or on a screen, fists on both grips.

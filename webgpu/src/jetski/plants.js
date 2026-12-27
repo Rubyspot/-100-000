@@ -95,16 +95,34 @@ export async function createPlants({ env, course }) {
   const group = new THREE.Group(), cells = [];
   const add = (geo, mat, min, max) => { const m = new THREE.Mesh(geo, mat); m.matrixAutoUpdate = false; group.add(m); cells.push({ m, min, max, box: geo.boundingBox }); };
   const split = (list, size) => { const by = new Map(); for (const p of list) { const k = Math.floor(p[0] / size) + ',' + Math.floor(p[2] / size); if (!by.has(k)) by.set(k, []); by.get(k).push(p); } return [...by.values()]; };
+  // Far plants share a draw for each 360 m square. What is near is drawn in
+  // full, so it leaves the shared list: that is written again only on a change.
+  const squares = [];
+  const distant = (geo, list, pad, min) => {
+    const by = new Map(); for (const cell of list) { const k = Math.floor(cell[0][0] / 360) + ',' + Math.floor(cell[0][2] / 360); if (!by.has(k)) by.set(k, []); by.get(k).push(cell); }
+    for (const parts of by.values()) {
+      const g = instanced(geo, parts.flat(), pad), m = new THREE.Mesh(g, leaf); m.matrixAutoUpdate = false; group.add(m); let at = 0;
+      squares.push({ m, g, min, key: -1, a: g.getAttribute('i0'), b: g.getAttribute('i1'), a0: g.getAttribute('i0').array.slice(), b0: g.getAttribute('i1').array.slice(), parts: parts.map((cell) => { const q = { at, n: cell.length, box: instanced(geo, cell, pad).boundingBox }; at += cell.length; return q; }) });
+    }
+  };
+  const list = (s, eye) => {
+    let key = 0; for (let k = 0; k < s.parts.length; k++) if (s.parts[k].box.distanceToPoint(eye) >= s.min) key += 2 ** k;
+    if (key === s.key) return; s.key = key; let n = 0;
+    for (let k = 0; k < s.parts.length; k++) if (Math.floor(key / 2 ** k) % 2) { const q = s.parts[k]; for (let i = q.at * 4, e = i + q.n * 4; i < e; i++, n++) { s.a.array[n] = s.a0[i]; s.b.array[n] = s.b0[i]; } }
+    s.a.needsUpdate = s.b.needsUpdate = true; s.g.instanceCount = n / 4; s.m.visible = n > 0;
+  };
   // [x, y, z, scale, turn, kind, sky, sun]; the shader wants kind out of the way, so a clump's is negative.
   const f = new Float32Array(raw), row = (i) => Array.from(f.subarray(i * 8, i * 8 + 8));
   const palms = Array.from({ length: course.palms }, (_, i) => { const [x, y, z, , dir, hgt, , sun] = row(i); return [x, y, z, hgt / 7.4, -dir, 0, 1, sun]; });
   const bushes = Array.from({ length: course.leaves }, (_, i) => { const [x, y, z, s, , , sky, sun] = row(course.palms + i); return [x, y - s * 0.1, z, s * 0.85, i * 2.4, i % 3 ? 0 : -1, sky, sun]; });
   const nearP = [0, 1, 2].map((k) => palm(k, true)), farP = palm(1, false);
-  split(palms, 110).forEach((cell, c) => { const near = nearP[c % 3]; add(instanced(near.trunk, cell, 10), wood, 0, 90); add(instanced(near.leaves, cell, 10), leaf, 0, 90); add(instanced(farP.leaves, cell, 10), leaf, 90, 900); });
+  split(palms, 110).forEach((cell, c) => { const near = nearP[c % 3]; add(instanced(near.trunk, cell, 10), wood, 0, 90); add(instanced(near.leaves, cell, 10), leaf, 0, 90); });
+  distant(farP.leaves, split(palms, 110), 10, 90);
   // Bushes: seven cards near you, three far away.
   const near = clump('broad', 7), far = clump('broad', 3);
-  for (const cell of split(bushes, 120)) { add(instanced(near, cell, 5), leaf, 0, 95); add(instanced(far, cell, 5), leaf, 95, 1500); }
+  for (const cell of split(bushes, 120)) { add(instanced(near, cell, 5), leaf, 0, 95); }
+  distant(far, split(bushes, 120), 5, 95);
 
   const p = new THREE.Vector3();
-  return { group, leaf, update(eye) { p.copy(eye); for (const c of cells) { const d = c.box.distanceToPoint(p); c.m.visible = d >= c.min && d < c.max; } }, count: cells.length };
+  return { group, leaf, update(eye) { p.copy(eye); for (const c of cells) { const d = c.box.distanceToPoint(p); c.m.visible = d >= c.min && d < c.max; } for (const s of squares) list(s, p); }, count: cells.length + squares.length };
 }

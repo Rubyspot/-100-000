@@ -15,9 +15,9 @@ ripples, seabed, foam and wake. From the first WebGPU version it keeps how a jet
 | `island.js`, `craft.js` | the lap, shore distance, ramps, buoys and what a hull can hit; hull physics |
 | `models.js`, `hands.js`, `bills.js`, `spray.js` | jetskis and Jane, hands, bills and gulls, spray |
 | `controls.js`, `hud.js`, `back-button.js`, `sfx.js` | input, interface, sound |
-| `tools/` | how `assets/jetski/` is made. The island: `world_bake.cjs` (runs `/jetski/world.js` once), `world_pack.py`, `pack.mjs`. Water: `water_tex.py`. `foliage.py`, `props.py`, `ski.py` (source: `/jetski/assets/kawasaki-st15f.glb`), `gull_bake.py` (Blender's `bpy`), `sound.py`. `play.cjs` rides and takes pictures headless, `xr.cjs` runs an emulated Quest 3 |
+| `tools/` | how `assets/jetski/` is made. The island: `world_bake.cjs` (runs `/jetski/world.js` once), `world_pack.py`, `pack.mjs`. Water: `water_tex.py`. `foliage.py`, `props.py`, `ski.py` (source: `/jetski/assets/kawasaki-st15f.glb`), `ski_far.mjs` (the jetski from afar, after `ski.py`), `gull_bake.py` (Blender's `bpy`), `sound.py`. `play.cjs` rides and takes pictures headless, `xr.cjs` runs an emulated Quest 3 |
 
 Controls: right fist, right trigger or W is the throttle; turn a fist, tilt a controller, the stick or A/D steers.
 
-Budget, measured headless: 28 to 94 draws and 90k to 240k triangles a view (plus Jane's 75k splats). The recordings (FSD50K / freesound),
+Budget, measured headless: 35 to about 100 draws and 140k to 248k triangles a view (Jane's 40k splats, two triangles each, included). The recordings (FSD50K / freesound),
 textures and skies are CC0.
