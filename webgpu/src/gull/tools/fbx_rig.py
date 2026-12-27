@@ -90,10 +90,17 @@ def load(path, span=1.45, subdivide=1):
         except KeyError:
             pass
 
-    # split by material
+    # the FBX body is several shells with coincident edges (head, neck, wings,
+    # legs); weld them, or subdivision pulls the open edges apart into cracks
     bpy.ops.object.select_all(action='DESELECT')
     me.select_set(True)
     bpy.context.view_layer.objects.active = me
+    bm = bmesh.new()
+    bm.from_mesh(me.data)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+    bm.to_mesh(me.data)
+    bm.free()
+    # split by material
     bpy.ops.object.mode_set(mode='EDIT')
     bpy.ops.mesh.separate(type='MATERIAL')
     bpy.ops.object.mode_set(mode='OBJECT')

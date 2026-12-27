@@ -23,6 +23,7 @@ os.makedirs(OUT, exist_ok=True)
 
 arm, OBJS, K = fbx_rig.load(SRC, span=1.45)
 scene = bpy.context.scene
+scene.render.fps = 60          # clips are keyed at 60 fps; glTF export uses this
 C = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], float)   # glTF -> Blender axes
 REST = {pb.name: pb.bone.matrix_local.to_3x3() for pb in arm.pose.bones}
 HEADPOS = {b.name: C.T @ np.array(b.head_local) for b in arm.data.bones}   # glTF axes
@@ -220,7 +221,7 @@ def flare(u):
 
 
 # folded wing: upper arm back along the flank, forearm forward, hand back
-FOLD = dict(up=(-25, 82, 0), fo=(6, -150, 0), ha=(8, 150, -8))
+FOLD = dict(up=(-25, 90, 0), fo=(6, -160, 0), ha=(8, 160, -8))
 
 
 def fold_pose(k=1.0):
@@ -244,7 +245,7 @@ def perch(u):
     p['tail'] = Rx(20)
     p['clav_L'] = Rx(STAND * 0.92)
     p['_loc'] = {'root': [0, 0.0012 * math.sin(2 * a), 0]}
-    tail_fan(p, -2, pitch=4 + 0.8 * math.sin(a + 1))
+    tail_fan(p, -12, pitch=4 + 0.8 * math.sin(a + 1))
     return mirror_pose(p)
 
 
@@ -270,7 +271,7 @@ def takeoff(u):
 
 def tuck(u):
     t = ease(u)
-    w = blend_pose(glide_pose(0), fold_pose(0.55), t)
+    w = blend_pose(glide_pose(0), fold_pose(float(os.environ.get('TUCK', 0.85))), t)
     flight_body(w)
     legs_tucked(w)
     tail_fan(w, -2 * t)
@@ -410,7 +411,7 @@ def make_action(name, frames, fps, fn, loop):
     arm.animation_data.action = act
     step = 60 // fps
     for k in range(frames + 1):
-        apply_pose(fn(k / frames), keyframe=1 + k * step, head_layer=name in HEAD_CLIPS)
+        apply_pose(fn(k / frames), keyframe=k * step, head_layer=name in HEAD_CLIPS)
         clear_pose()
     ACTIONS.append(dict(name=name, duration=frames / fps, loop=loop))
 
@@ -455,6 +456,28 @@ CLIPS = {
     'snap': (22, 60, snap, False), 'call': (60, 60, call, False), 'look': (120, 30, look, True),
     'perch': (120, 30, perch, True), 'tuck': (18, 60, tuck, False), 'takeoff': (22, 60, takeoff, False),
 }
+
+if os.environ.get('MEASURE'):
+    # half-span of the posed bird (feathers + body), for the tuck and perch checks
+    if os.environ.get('FOLD'):
+        FOLD.update(json.loads(os.environ['FOLD']))
+    for name, u in [('tuck', 1.0), ('perch', 0.0)]:
+        apply_pose(CLIPS[name][2](u))
+        bpy.context.view_layer.update()
+        dg = bpy.context.evaluated_depsgraph_get()
+        xs = []
+        for o in OBJS.values():
+            ev = o.evaluated_get(dg)
+            xs += [abs(v.co.x) for v in ev.data.vertices]
+        fx = [abs(v.co.x) for v in OBJS['GullFeathers'].evaluated_get(dg).data.vertices]
+        fz = [v.co.z for v in OBJS['GullFeathers'].evaluated_get(dg).data.vertices]
+        fo = OBJS['GullFeathers']; evd = fo.evaluated_get(dg).data
+        gn = {g.index: g.name for g in fo.vertex_groups}
+        top = sorted(range(len(evd.vertices)), key=lambda i: -abs(evd.vertices[i].co.x))[:6]
+        print('  widest', [(gn[max(fo.data.vertices[i].groups, key=lambda g: g.weight).group], round(evd.vertices[i].co.x, 3), round(evd.vertices[i].co.z, 3)) for i in top])
+        print('MEASURE', name, round(max(xs), 3), 'feathers', round(max(fx), 3), 'lowest', round(min(fz), 3))
+        clear_pose()
+    sys.exit(0)
 
 if POSE:
     # stills of one pose, for checking deformation
