@@ -1,6 +1,7 @@
 #!/bin/sh
-# Rebuilds the gull from scratch: textures, Blender model and clips, packing,
-# compression, sounds. Output goes to webgpu/assets/gull/.
+# Rebuilds the gull: Ilia's seagull mesh (assets/gull/source/SK_Mesh_Seagull.fbx)
+# re-rigged, textured and animated in Blender, packing, compression, sounds.
+# Output goes to webgpu/assets/gull/.
 # Needs: Blender as a Python module (pip install bpy==5.3.1) in $BPY_PY,
 # Piper TTS + faster-whisper venv in $TTS_PY, toktx on PATH, node with
 # @gltf-transform/cli 4.
@@ -11,8 +12,7 @@ BPY_PY=${BPY_PY:-/opt/bvenv/bin/python}; TTS_PY=${TTS_PY:-/opt/tts/bin/python}
 ASSETS=$HERE/../../../assets/gull
 mkdir -p "$OUT" "$SND" "$ASSETS/sounds"
 cd "$HERE"
-$BPY_PY textures.py "$OUT"
-$BPY_PY build_gull.py "$OUT"
+$BPY_PY build_fbx.py "$ASSETS/source/SK_Mesh_Seagull.fbx" "$OUT"
 node pack.mjs "$OUT"
 sh compress.sh "$OUT"
 $TTS_PY sounds.py "$SND"

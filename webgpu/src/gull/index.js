@@ -1,12 +1,14 @@
-// The herring gull: a life-size rigged bird (webgpu/assets/gull/gull.glb, built
-// from scratch in Blender by tools/build_gull.py) with its own voice.
+// The herring gull: a life-size rigged bird (webgpu/assets/gull/gull.glb) with
+// its own voice. The mesh and rig are Ilia's seagull (SK_Mesh_Seagull.FBX in
+// assets/gull/source/), re-rigged, textured and animated in Blender by
+// tools/build_fbx.py.
 //
 //   const gull = makeGull(ctx);          // or: const gull = await createGull(ctx)
 //   await gull.ready;
 //   ctx.scene.add(gull.object);           // makeGull adds it to ctx.scene itself unless options.add === false
 //   each frame: gull.update(f)            // f = { dt } or a number of seconds
 //
-// Size: 1.34 m wing to wing, 0.57 m beak to tail. Units are metres, the beak
+// Size: 1.45 m wing to wing, 0.55 m beak to tail. Units are metres, the beak
 // points +Z and up is +Y in gull.object's frame; its origin is the middle of
 // the body.
 //
@@ -390,7 +392,7 @@ export function makeGull(ctx = {}, options = {}) {
     for (const n in posed) posed[n].copy(bones[n].quaternion);
     // standing, a gull holds its neck up
     const pw = actions.perch.isRunning() ? actions.perch.getEffectiveWeight() : 0;
-    if (pw > 0) bones.neck.quaternion.multiply(q1.setFromAxisAngle(neckAxis, -0.75 * pw));
+    if (pw > 0 && meta.perchNeck !== 0) bones.neck.quaternion.multiply(q1.setFromAxisAngle(neckAxis, (meta.perchNeck ?? -0.75) * pw));
     gaze(dt);
     jaw(dt);
     flaps();

@@ -1,4 +1,4 @@
-// Adds materials and textures to gull-raw.glb (from build_gull.py), keeps only
+// Adds materials and textures to gull-raw.glb (from build_fbx.py), keeps only
 // the animation channels each clip needs, and writes gull-tex.glb (PNG
 // textures). compress.sh then turns it into the shipped KTX2 + Meshopt file.
 //
@@ -23,12 +23,13 @@ function material(name, prefix, alpha) {
     .setNormalTexture(tex(`${prefix}_normal.png`))
     .setMetallicRoughnessTexture(tex(`${prefix}_orm.png`))
     .setMetallicFactor(1).setRoughnessFactor(1)
-    .setDoubleSided(false);
+    .setDoubleSided(prefix === 'feather');
   if (prefix === 'body') m.setOcclusionTexture(m.getMetallicRoughnessTexture());
   if (alpha) m.setAlphaMode('MASK').setAlphaCutoff(0.42);
   return m;
 }
 const mats = { GullBody: material('GullBody', 'body', false), GullFeathers: material('GullFeathers', 'feather', true) };
+if (fs.existsSync(path.join(dir, 'eye_color.png'))) mats.GullEyes = material('GullEyes', 'eye', false);
 for (const mesh of root.listMeshes()) {
   for (const prim of mesh.listPrimitives()) prim.setMaterial(mats[mesh.getName()]);
 }
