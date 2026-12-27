@@ -26,6 +26,7 @@ import { createInput } from './input.js';
 import { createHud, createButtons, fmtTime } from './hud.js';
 import { createAudio } from './audio.js';
 import { createParticles } from './effects.js';
+import { createCoach } from './coach.js';
 
 export { LEVELS };
 export const SURF_FEATURES = ['hand-tracking'];
@@ -38,6 +39,7 @@ const EYE_PRONE = 0.36, EYE_STAND = 1.5, EYE_UNDER = -1.5;
 const clamp = THREE.MathUtils.clamp;
 const ease = (t) => { const u = clamp(t, 0, 1); return u * u * (3 - 2 * u); };
 const BEST_KEY = 'crispy-surf-best';
+const LESSON_KEY = 'crispy-surf-lesson';
 
 // Per level: how long you have to stand once the wave has you, how much the
 // board wobbles, how much a hard turn needs you to lean into it, and how fast
@@ -97,12 +99,22 @@ export function createSurf(ctx) {
     { id: 'mellow', title: 'Mellow', sub: 'Small and slow. Learn to stand up.', color: '#7ef0c8', pos: [-0.27, 0, 0] },
     { id: 'classic', title: 'Classic', sub: 'Head high and peeling.', color: '#ffd23f', pos: [0, 0, 0] },
     { id: 'big', title: 'Big', sub: 'Overhead, hollow, fast.', color: '#ff4fa3', pos: [0.27, 0, 0] },
-    { id: 'exit', title: 'Exit', color: '#4fd6ff', pos: [0, -0.2, 0.02], width: 0.14 },
+    { id: 'lesson', title: 'Lesson', color: '#7ef0c8', pos: [-0.09, -0.2, 0.02], width: 0.14 },
+    { id: 'exit', title: 'Exit', color: '#4fd6ff', pos: [0.09, -0.2, 0.02], width: 0.14 },
   ]);
   // Drawn over the board's nose, which they float just above.
   // They write depth, and the hands draw after them (renderOrder 70), so a finger in front of a card stays visible.
   for (const b of menu.list) { b.mesh.material.depthTest = false; b.mesh.material.depthWrite = true; b.mesh.renderOrder = 60; }
   const menuBtn = createButtons([{ id: 'menu', title: 'Levels', color: '#4fd6ff', pos: [0, 0, 0], width: 0.12 }]);
+  const skipBtn = createButtons([{ id: 'skip', title: 'Skip', color: '#ffd23f', pos: [0, 0, 0], width: 0.12 }]);
+
+  // Jane: her floating head beside you, her voice, and the lesson's ghost arms.
+  const coach = createCoach({ renderer, listener: ctx.listener, params });
+  scene.add(coach.group);
+  let lessonDone = false;
+  try { lessonDone = localStorage.getItem(LESSON_KEY) === '1'; } catch { /* private mode */ }
+  if (params.has('lesson')) lessonDone = false;
+  const lesson = { step: 0, t0: 0, said: false, strokes: 0, pushed: false, doneAt: 0, level: null };
 
   // Hands and controllers to see (and to poke the buttons with).
   const handViews = [];
@@ -179,13 +191,15 @@ export function createSurf(ctx) {
     const r = renderer.domElement.getBoundingClientRect();
     ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(ndc, camera);
-    clicked = (menu.group.visible && menu.pick(ray)) || (menuBtn.group.visible && menuBtn.pick(ray)) || null;
+    clicked = (menu.group.visible && menu.pick(ray)) || (menuBtn.group.visible && menuBtn.pick(ray)) || (skipBtn.group.visible && skipBtn.pick(ray)) || null;
   }
   const onKey = (e) => {
     if (!running) return;
     if (e.code === 'Digit1') clicked = 'mellow'; else if (e.code === 'Digit2') clicked = 'classic'; else if (e.code === 'Digit3') clicked = 'big';
     else if (e.code === 'Escape' || e.code === 'KeyM') clicked = st.state === 'menu' ? 'exit' : 'menu';
     else if (e.code === 'KeyR') input.recenter();
+    else if (e.code === 'KeyL') clicked = 'lesson';
+    else if (e.code === 'Enter' && st.state === 'lesson') clicked = 'skip';
   };
 
   function saveBest() { try { localStorage.setItem(BEST_KEY, JSON.stringify(best)); } catch { /* private mode */ } }
@@ -198,7 +212,8 @@ export function createSurf(ctx) {
 
   function toMenu() {
     st.state = 'menu'; st.since = now;
-    menu.group.visible = true; menuBtn.group.visible = false;
+    menu.group.visible = true; menuBtn.group.visible = false; skipBtn.group.visible = false;
+    coach.arms.hide();
     placeAtLineup();
     hud.message('SURF WITH JANE', 'Pick your waves', { color: hud.COLORS.YELLOW });
     hud.meter(null);
@@ -215,9 +230,60 @@ export function createSurf(ctx) {
   function toLineup(first = false) {
     placeAtLineup();
     st.state = 'lineup'; st.since = now;
-    menu.group.visible = false; menuBtn.group.visible = true;
+    menu.group.visible = false; menuBtn.group.visible = true; skipBtn.group.visible = false;
+    coach.arms.hide();
     st.nextWaveAt = now + (first ? +(params.get('first') || 4) : 2.5);
     hud.message(first ? LEVELS[levelId].name.toUpperCase() : '', first ? 'Lie on your board. A wave is coming from behind' : '', { hold: 4, now, color: hud.COLORS.MINT });
+  }
+
+  // ---------- the lesson ----------
+  // Jane teaches before your first wave: her ghost arms show each move and
+  // you try it. Once per device (Lesson on the menu plays it again).
+  function toLesson(level) {
+    placeAtLineup();
+    st.state = 'lesson'; st.since = now;
+    menu.group.visible = false; menuBtn.group.visible = false; skipBtn.group.visible = true;
+    Object.assign(lesson, { step: 0, t0: now, said: false, strokes: 0, pushed: false, doneAt: 0, level });
+    hud.message('', '');
+    hud.meter(null);
+    for (const w of sea.waves) if (w.active) { w.active = false; w.mesh.visible = false; w.u.z.value = -1e5; }
+    st.nextWaveAt = Infinity;
+  }
+  function endLesson() {
+    lessonDone = true;
+    try { localStorage.setItem(LESSON_KEY, '1'); } catch { /* private mode */ }
+    coach.arms.hide();
+    toLineup(true);
+    st.nextWaveAt = now + 2;
+  }
+  // Each step: what Jane says, what the arms show, and when it moves on.
+  const LESSON = [
+    { line: 'hello', arms: 'rest', next: (t, end) => t > end + 0.3 },
+    { line: 'lessonPaddle', arms: 'paddle', next: (t, end) => t > Math.max(4.5, end + 1.6) },
+    { line: 'lessonPaddleGo', arms: 'paddle', next: (t) => lesson.strokes >= 3 || t > 12, done: 'lessonNice' },
+    { line: 'lessonStand', arms: 'stand', next: (t, end) => t > Math.max(4, end + 1.2) },
+    { line: 'lessonStandGo', arms: 'stand', next: (t) => lesson.pushed || t > 9, done: 'lessonUp' },
+    { line: 'lessonBalance', arms: 'balance', next: (t, end) => t > Math.max(5, end + 2.4) },
+    { line: 'lessonTurn', arms: 'turn', next: (t, end) => t > Math.max(5, end + 2.4) },
+    { line: 'lessonReady', arms: null, next: (t, end) => t > end + 0.2 },
+  ];
+  function lessonStep(inp) {
+    const step = LESSON[lesson.step];
+    if (!step) { endLesson(); return; }
+    if (!lesson.said) {
+      lesson.said = true; lesson.t0 = now; lesson.strokes = 0; lesson.pushed = false; lesson.doneAt = 0;
+      coach.say(step.line, now, { force: true });
+      if (step.arms) coach.arms.show(step.arms, now); else coach.arms.hide();
+    }
+    lesson.strokes += inp.strokes.length;
+    if (inp.pushUp) lesson.pushed = true;
+    for (const s of inp.strokes) { audio.resume(); audio.splash(s.power * 0.7); strokeSplash(s.side, s.power * 0.7); }
+    const t = now - lesson.t0, end = coach.lineEnds() - lesson.t0;
+    if (lesson.doneAt) { if (now > lesson.doneAt) { lesson.step++; lesson.said = false; } return; }
+    if (step.next(t, end)) {
+      if (step.done && (lesson.strokes >= 3 || lesson.pushed)) { coach.say(step.done, now, { force: true }); lesson.doneAt = now + 1.4; if (step.done === 'lessonUp') audio.popUp(); }
+      else { lesson.step++; lesson.said = false; }
+    }
   }
 
   // The wave meant for you: the nearest one still coming.
@@ -279,6 +345,7 @@ export function createSurf(ctx) {
     if (ok) {
       hud.message(isBest ? 'NEW BEST!' : 'WHAT A RIDE!', `${fmtTime(t)} on the wave`, { color: hud.COLORS.MINT, hold: 3.2, now });
       if (isBest) audio.best(); else audio.caught();
+      coach.say(isBest ? 'best' : 'ok', now, { force: true });
       st.state = 'kick'; st.since = now;
     } else {
       hud.message(isBest ? 'NEW BEST!' : 'WIPEOUT!', `${reason} · ${fmtTime(t)}`, { color: isBest ? hud.COLORS.MINT : hud.COLORS.PINK, hold: 3.5, now });
@@ -304,10 +371,11 @@ export function createSurf(ctx) {
   function step(f) {
     const dt = Math.min(0.05, f.dt);
     now = f.time;
+    sea.setTime(now);
     const xr = !!(f.frame && f.ref);
     const inp = input.update(f.frame, f.ref, dt);
     nStrokes += inp.strokes.length; if (inp.pushUp) nPush++;
-    if (debug) window.__surf = { nStrokes, nPush, rigY: +rig.position.y.toFixed(2), result: st.result && st.result.reason, eye: +st.eye.toFixed(2), state: st.state, v: +player.v.toFixed(2), X: +player.X.toFixed(2), x: +player.x.toFixed(1), tilt: +player.tilt.toFixed(2), roll: +inp.roll.toFixed(2), turn: +inp.turn.toFixed(2), catchK: +st.catchK.toFixed(2), rideT: +st.rideT.toFixed(1), src: inp.source, strokes: inp.strokes.length, level: levelId };
+    if (debug) window.__surf = { nStrokes, nPush, rigY: +rig.position.y.toFixed(2), result: st.result && st.result.reason, eye: +st.eye.toFixed(2), state: st.state, v: +player.v.toFixed(2), X: +player.X.toFixed(2), x: +player.x.toFixed(1), tilt: +player.tilt.toFixed(2), roll: +inp.roll.toFixed(2), turn: +inp.turn.toFixed(2), catchK: +st.catchK.toFixed(2), rideT: +st.rideT.toFixed(1), src: inp.source, strokes: inp.strokes.length, level: levelId, lesson: lesson.step, cap: coach.caption };
     if (autopilot) autopilot(inp);
 
     // Buttons: pokes in XR, clicks and keys on a screen.
@@ -315,11 +383,14 @@ export function createSurf(ctx) {
     let pressed = clicked; clicked = null;
     if (menu.group.visible) pressed = menu.update(tips, dt) || pressed;
     if (menuBtn.group.visible) pressed = menuBtn.update(tips, dt) || pressed;
+    if (skipBtn.group.visible) pressed = skipBtn.update(tips, dt) || pressed;
     if (pressed) {
       audio.resume(); audio.click();
       if (pressed === 'exit') { exit(); return; }
       if (pressed === 'menu') { if (st.state !== 'menu') fadeTo(1, 0.3, () => { toMenu(); fadeTo(0, 0.5); }); }
-      else if (LEVELS[pressed]) { fadeTo(1, 0.3, () => { setLevel(pressed); toLineup(true); fadeTo(0, 0.6); }); }
+      else if (pressed === 'skip') { if (st.state === 'lesson') { coach.say('lessonReady', now, { force: true }); endLesson(); } }
+      else if (pressed === 'lesson') { fadeTo(1, 0.3, () => { toLesson(levelId); fadeTo(0, 0.6); }); }
+      else if (LEVELS[pressed]) { fadeTo(1, 0.3, () => { setLevel(pressed); if (lessonDone || autopilot) toLineup(true); else toLesson(pressed); fadeTo(0, 0.6); }); }
     }
 
     // Waves: one at a time, on a rhythm.
@@ -332,6 +403,12 @@ export function createSurf(ctx) {
     const w = incoming();
     const lv = LEVELS[levelId];
     switch (st.state) {
+      case 'lesson': {
+        lessonStep(inp);
+        player.v *= Math.exp(-dt * 1.5);
+        player.z += (LINEUP.z - player.z) * Math.min(1, dt * 0.25); player.x += (LINEUP.x - player.x) * Math.min(1, dt * 0.25);
+        break;
+      }
       case 'menu':
       case 'lineup':
       case 'paddle': {
@@ -361,9 +438,10 @@ export function createSurf(ctx) {
         // Drift back to the lineup while nothing is coming.
         if (!w || X > 40) { player.z += (LINEUP.z - player.z) * Math.min(1, dt * 0.25); player.x += (LINEUP.x - player.x) * Math.min(1, dt * 0.25); }
         if (st.state === 'menu') break;
-        if (w && w !== st.waveSaid && X < 30 && X > 0) { st.waveSaid = w; hud.message('WAVE!', 'Look back. Get ready to paddle', { now, hold: 2.5 }); audio.caught(); }
+        if (w && w !== st.waveSaid && X < 30 && X > 0) { st.waveSaid = w; hud.message('WAVE!', 'Look back. Get ready to paddle', { now, hold: 2.5 }); audio.caught(); coach.say('wave', now); }
         if (w && X < 16 && X > 0.3) {
-          if (st.state !== 'paddle') { st.state = 'paddle'; st.since = now; hud.message('PADDLE!', 'Pull your hands back through the water', { now, hold: 3 }); }
+          if (st.state !== 'paddle') { st.state = 'paddle'; st.since = now; hud.message('PADDLE!', 'Pull your hands back through the water', { now, hold: 3 }); coach.say('paddle', now, { force: true }); }
+          else if (st.catchK < 0.65 && X < 11 && now - st.since > 2) coach.say('harder', now, { gap: 3.5 });
           // Catching: paddling fast enough when the face lifts you.
           const need = lv.c * FEEL[levelId].need;
           st.catchK = clamp(player.v / need, 0, 1);
@@ -371,12 +449,14 @@ export function createSurf(ctx) {
             player.wave = w; player.X = X; player.v = Math.max(player.v + push, lv.c * 1.05);
             st.state = 'catch'; st.since = now; st.catchK = 1; st.rideT = 0;
             hud.message('STAND UP!', 'Push both hands down', { color: hud.COLORS.MINT, now, hold: FEEL[levelId].window });
+            coach.say('stand', now, { force: true });
             audio.caught();
           }
           if (s && s.b > 1.0 && X < 7) { player.wave = w; player.X = X; st.rideT = 0; endRide(false, 'Caught inside'); }
         } else if (st.state === 'paddle' && w && X <= 0.3) {
           st.state = 'lineup'; st.since = now; st.catchK = 0;
           hud.message('MISSED IT', 'Paddle sooner, and harder', { color: hud.COLORS.PINK, now, hold: 2.4 });
+          coach.say('missed', now, { force: true });
           audio.missed();
           st.nextWaveAt = now + 2.5;
         } else if (st.state === 'paddle' && !w) { st.state = 'lineup'; st.nextWaveAt = now + 2; }
@@ -410,6 +490,7 @@ export function createSurf(ctx) {
         if (now - st.since > 0.6) {
           st.state = 'ride'; st.since = now; st.stood = true; input.markStanding();
           hud.message('RIDE IT!', 'Hands up and down to lean, forward and back to turn', { now, hold: 3 });
+          coach.say('ride', now, { force: true });
         }
         break;
       }
@@ -421,7 +502,7 @@ export function createSurf(ctx) {
         const tube = b > 0.6 && b < 1.0 && player.X > 0.8 && player.X < 3;
         if (tube) {
           st.barrel += dt;
-          if (st.barrel > 0.4 && st.barrel - dt <= 0.4) hud.message('BARREL!', 'Stay low, stay in', { color: hud.COLORS.PINK, now, hold: 2 });
+          if (st.barrel > 0.4 && st.barrel - dt <= 0.4) { hud.message('BARREL!', 'Stay low, stay in', { color: hud.COLORS.PINK, now, hold: 2 }); coach.say('barrel', now, { force: true }); }
         }
         // A snap off the top: high on the face, then back down hard. Spray!
         const high = s.hFrac > 0.7;
@@ -435,6 +516,7 @@ export function createSurf(ctx) {
           const side = Math.sign(player.omega);
           spray.burst(player.x - Math.sin(player.phi) * side * 0.3, player.y + 0.05, player.z + Math.cos(player.phi) * side * 0.3, 2, 2.5 * player.carve + 1, Math.sin(player.phi) * side, 1, -Math.cos(player.phi) * side, 0.4);
         }
+        if (Math.abs(player.tilt) > 0.95 && now - st.since > 1.5) coach.say('steady', now, { gap: 4 });
         if (Math.abs(player.tilt) > 1.38) endRide(false, 'Lost your balance');
         else if (b >= 1.15 && player.X < 4) endRide(false, 'The white water got you');
         else if (b > 0.9 && player.X < 0.9) endRide(false, 'The lip landed on you');
@@ -456,6 +538,7 @@ export function createSurf(ctx) {
         if (Math.random() < dt * (k < 1 ? 40 : 6)) bubbles.burst(camW.x + (Math.random() - 0.5) * 0.8, camW.y - 0.3, camW.z - 0.4 + (Math.random() - 0.5) * 0.8, 1 + (k < 1 ? 2 : 0), 0.4, 0, 1, 0, 0.6);
         if (k > 0.5 && k - dt <= 0.5) audio.bubbles();
         if (k > 5.5) st.eyeTarget = EYE_PRONE;
+        if (k > 5.6 && k - dt <= 5.6) coach.say(st.result && st.result.isBest ? 'best' : st.result && st.result.reason === 'Hit the reef' ? 'reef' : 'wipe', now, { force: true });
         if (k > 7) { st.state = 'fading'; fadeTo(1, 0.5, () => { toLineup(); fadeTo(0, 0.7); }); }
         break;
       }
@@ -527,6 +610,16 @@ export function createSurf(ctx) {
       menuBtn.group.rotation.set(-0.5, theta + 0.4, 0, 'YXZ');
       menuBtn.group.visible = st.state === 'lineup' || st.state === 'paddle';
     }
+
+    if (skipBtn.group.visible) {
+      const lx = -nz, lz = nx;  // to the player's left, where the Levels button sits in the lineup
+      skipBtn.group.position.set(player.x + nx * 0.7 - lx * 0.35, player.y + st.eye - 0.25, player.z + nz * 0.7 - lz * 0.35);
+      skipBtn.group.rotation.set(-0.5, theta + 0.4, 0, 'YXZ');
+    }
+    // Jane and the ghost arms, in the body frame at the eyes.
+    coach.group.position.copy(headW);
+    coach.group.rotation.set(0, theta, 0);
+    coach.update(now, dt, st.state === 'ride' || st.state === 'popup' || st.state === 'kick' ? 'standing' : 'lying', camW);
 
     // ---------- the world moves on ----------
     sea.update(camW, now, camera);
@@ -613,13 +706,20 @@ export function createSurf(ctx) {
     if (seabed) await seabed.fill();
     // The HUD and the fade go on the shared camera only while surf runs (start/stop).
     hud = createHud(camera);
-    scene.add(menu.group, menuBtn.group);
-    menuBtn.group.visible = false;
+    scene.add(menu.group, menuBtn.group, skipBtn.group);
+    await coach.ready;
+    // Jane's splats compile with the rest on WebGPU; three's WebGL2 compileAsync can't take them, so there they join after.
+    const splatsInCompile = !!(renderer.backend && renderer.backend.isWebGPUBackend);
+    if (coach.splats && splatsInCompile) scene.add(coach.splats);
+    coach.prime();
     // The HUD and the fade are compiled with the scene, then wait off it until start() puts them on the camera.
     camera.remove(hud.root);
     scene.add(hud.root, fade);
     await renderer.compileAsync(scene, camera).catch((e) => console.warn('[surf] compile', e));
     scene.remove(hud.root, fade);
+    if (coach.splats && !splatsInCompile) scene.add(coach.splats);
+    menuBtn.group.visible = false; skipBtn.group.visible = false;
+    coach.arms.hide();
   })();
 
   return {
@@ -656,12 +756,13 @@ export function createSurf(ctx) {
       removeEventListener('pointermove', onPM);
       removeEventListener('pointerup', onPU);
       audio.update({});
+      coach.stop();
     },
     dispose() {
       this.stop();
       camera.remove(fade);
       hud && hud.dispose();
-      menu.dispose(); menuBtn.dispose();
+      menu.dispose(); menuBtn.dispose(); skipBtn.dispose(); coach.dispose();
       input.dispose(); audio.dispose();
       spray.dispose(); bubbles.dispose();
       scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) [].concat(o.material).forEach((m) => { if (m.map) m.map.dispose(); m.dispose(); }); });
