@@ -165,7 +165,8 @@ export function createHost({ ctx, room, onChoose, onQuit }) {
 
   // ---------- the buttons ----------
   // On an arc in front of where the flight left the player, below the eyes,
-  // left of Jane (who stands about 50 degrees to the right).
+  // left of Jane (who stands to the right: about 30 degrees and 0.9 m since
+  // Dec 27, when she moved to be seen whole through the 1 m portal).
   const flat = () => !renderer.xr.isPresenting;
   function show(ids) {
     const { position, forward } = room.arrival;
@@ -174,10 +175,22 @@ export function createHost({ ctx, room, onChoose, onQuit }) {
     const dist = flat() ? 1 : 0.62, drop = flat() ? 0.5 : 0.2;
     // 28 cm between their middles: their name plates are 25 cm wide.
     const step = 2 * Math.asin(0.14 / dist);
+    const half = (ids.length - 1) / 2;
+    let shift = THREE.MathUtils.degToRad(ids.length > 1 && !flat() ? 6 : 0);
+    if (!flat()) {
+      // The arc's right end stops 3 degrees short of her left side (she is
+      // about 50 cm wide), wherever she stands (?spot).
+      const jane = room.janePosition();
+      _w.set(jane.x - position.x, 0, jane.z - position.z);
+      const d = Math.max(_w.length(), 0.4);
+      const toJane = Math.atan2(_w.x * -forward.z + _w.z * forward.x, _w.x * forward.x + _w.z * forward.z); // > 0: to the right
+      const clear = half * step + Math.atan(0.125 / dist) + THREE.MathUtils.degToRad(3) + Math.atan(0.25 / d) - toJane;
+      if (toJane > 0) shift = Math.max(shift, clear);
+    }
     for (const b of Object.values(buttons)) b.b.root.visible = false;
     ids.forEach((id, i) => {
       const b = buttons[id];
-      const a = (i - (ids.length - 1) / 2) * step - THREE.MathUtils.degToRad(ids.length > 1 && !flat() ? 6 : 0);
+      const a = (i - half) * step - shift;
       _v.copy(forward).applyAxisAngle(THREE.Object3D.DEFAULT_UP, -a);
       b.b.root.position.set(position.x + _v.x * dist, st.eyes.y - drop, position.z + _v.z * dist);
       b.b.root.visible = true;
