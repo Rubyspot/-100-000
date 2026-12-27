@@ -239,7 +239,7 @@ export function createSea({ sky, level = LEVELS.classic, renderer = null, shared
     const trans = exp(path.mul(-0.075)).mul(float(1).sub(thin.mul(0).add(lift.mul(0.55)))).toVar();
     // Water's own colour: turquoise over sand, deep blue over the deep.
     const shallow = exp(depth.mul(-0.12));
-    const body = mix(vec3(0.0, 0.12, 0.32), vec3(0.04, 0.55, 0.62), shallow).toVar();
+    const body = mix(vec3(0.004, 0.07, 0.18), vec3(0.03, 0.36, 0.56), shallow).toVar();
     // The sun through the wave: the lip and the upper face glow green-turquoise.
     const Lh = normalize(vec3(sunDir.x, 0, sunDir.z));
     const behind = pow(max(dot(V.negate(), Lh), 0), 2);
@@ -348,6 +348,8 @@ export function createSea({ sky, level = LEVELS.classic, renderer = null, shared
       seabed,
       sun: { direction: SUN_DIR, color: SUN_COLOR, intensity: 3 },
       sky: { envMap: sky.texture, fogColor: HAZE, fogDensity: 0.0009 },
+      // Blue, as in the jetski race (Ilia, Dec 27): red goes first, then green; the deep is the sea's own blue.
+      colors: { deep: new THREE.Color(0.004, 0.058, 0.13), shallow: new THREE.Color(0.02, 0.2, 0.42) },
       extraHeight: {
         node: (xz) => { let h = float(0); for (const f of fns) h = h.add(f.heightNode(xz)); return h; },
         js: (x, z) => extraJs(x, z),
@@ -358,6 +360,7 @@ export function createSea({ sky, level = LEVELS.classic, renderer = null, shared
         return vec3(0.85, 0.9, 0.95).mul(clamp(f, 0, 0.9)).mul(float(1).sub(foam));
       },
     });
+    water.uniforms.absorb.value.set(1.1, 0.3, 0.17);
     water.mesh.renderOrder = 0;
     group.add(water.mesh);
   }
@@ -404,7 +407,7 @@ export function createSea({ sky, level = LEVELS.classic, renderer = null, shared
     const sh = shade(vN, vFoam, vThin, vLift);
     if (shared) {
       // Only the lip, opaque: what shows through thin water is the lit turquoise behind it.
-      mat.colorNode = sh.rgb.mul(sh.a).add(vec3(0.05, 0.5, 0.52).mul(float(1).sub(sh.a)));
+      mat.colorNode = sh.rgb.mul(sh.a).add(vec3(0.04, 0.36, 0.55).mul(float(1).sub(sh.a)));
       // Cut away near the eyes, so riding in the curl you see the tube round you, not the inside of the lip.
       mat.opacityNode = vMask.mul(smoothstep(1.4, 2.6, length(positionWorld.sub(cameraPosition))));
       mat.alphaTest = 0.5;
@@ -514,6 +517,8 @@ export function createSea({ sky, level = LEVELS.classic, renderer = null, shared
     sample.y = y; sample.slope = (y2 - y) / (0.25 * k); sample.b = b; sample.amp = amp; sample.hFrac = y / (w.h || 1);
     return sample;
   }
+  // The water's clock, set at the start of a frame so the board sits on this frame's surface.
+  function setTime(now) { if (water) water.uniforms.time.value = now; }
   function heightAt(x, z) {
     if (water) return water.heightAt(x, z);
     let y = chopAt(x, z);
@@ -557,6 +562,6 @@ export function createSea({ sky, level = LEVELS.classic, renderer = null, shared
   return {
     group, waves, detail, uUnder, bedYNode, water,
     get level() { return level; },
-    spawn, update, heightAt, surfaceOn, setLevel, stageAt, ampAt,
+    spawn, update, setTime, heightAt, surfaceOn, setLevel, stageAt, ampAt,
   };
 }
