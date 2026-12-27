@@ -15,7 +15,7 @@
 //
 // The flight of the opening ends BEYOND past its portal; here that is the
 // stand-in's arrival spot, 1.4 m short of the coffee table, facing it, with
-// Jane at (-0.68, -1.93) of the scan turned to the player.
+// Jane at (-0.39, -2.21) of the scan turned to the player.
 //
 // Test options: ?splats=s|m|l|xl|xxl|max, ?room=<size>, ?jane=<size>,
 // ?poses=sing,surf,heart, ?spot=x,z, ?arrive=x,z, ?floor=0.07, ?height=1.75,
@@ -30,7 +30,7 @@ const ENTRANCE = new THREE.Vector2(2.25, 0.2); // the doorway in the long wall
 const TABLE = new THREE.Vector2(-0.47, -3.0);  // the coffee table between the pink poufs
 const STOP = 1.4;                              // the flight ends this far short of it
 export const BEYOND = 1.35;                    // the opening's flight goes this far past the portal
-const JANE_SPOT = new THREE.Vector2(-0.68, -1.93);
+const JANE_SPOT = new THREE.Vector2(-0.39, -2.21); // seen whole through the 1 m portal (was -0.68, -1.93: the rim cut her from 2.2 m)
 const OUTSIDE = new URL('../../../assets/outside.jpg', import.meta.url).href;
 
 export function createRoom(ctx) {
