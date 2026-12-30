@@ -1614,15 +1614,15 @@ export function buildWorld({ sky, font = 'system-ui, sans-serif', textures = nul
     for (const S of shore) S.seg = new Float32Array(S.seg);
   }
   // Distance from a point to the drawn shore, metres: positive over water.
-  // Looks one cell around, so beyond SC it is just "far" (or deep inside).
+  // Looks `reach` cells around: beyond that it is just "far" (or deep inside).
   const drawn = { d: 99, nx: 0, nz: 0 };
-  function shoreDist(x, z) {
+  function shoreDist(x, z, reach = 1) {
     drawn.d = 99;
     const gx = Math.floor((x - G0) / SC), gz = Math.floor((z - G0) / SC);
     for (const S of shore) {
       const seg = S.seg;
-      let best = SC * SC, bx = 0, bz = 0, ox = 0, oz = 0;
-      for (let a = gz - 1; a <= gz + 1; a++) for (let b = gx - 1; b <= gx + 1; b++) {
+      let best = (reach * SC) ** 2, bx = 0, bz = 0, ox = 0, oz = 0;
+      for (let a = gz - reach; a <= gz + reach; a++) for (let b = gx - reach; b <= gx + reach; b++) {
         const list = S.cells.get(a * SN + b);
         if (!list) continue;
         for (const i of list) {
@@ -1635,7 +1635,7 @@ export function buildWorld({ sky, font = 'system-ui, sans-serif', textures = nul
           ox += seg[i + 5]; oz += seg[i + 6];
         }
       }
-      if (best >= SC * SC) continue;
+      if (best >= (reach * SC) ** 2) continue;
       const d = Math.sqrt(best), out = bx * ox + bz * oz >= 0 ? 1 : -1;
       if (d * out < drawn.d) {
         drawn.d = d * out;
@@ -1654,11 +1654,18 @@ export function buildWorld({ sky, font = 'system-ui, sans-serif', textures = nul
     hitResult.hit = 0; hitResult.scrape = 0;
     const coarse = landDist(c.x, c.z);
     if (coarse > 5) return hitResult;
-    if (coarse < -SC + 0.5) { // far inside (it should not happen): straight out
-      let gx = landDist(c.x + 1.2, c.z) - landDist(c.x - 1.2, c.z), gz = landDist(c.x, c.z + 1.2) - landDist(c.x, c.z - 1.2);
-      const gl = Math.hypot(gx, gz) || 1;
-      c.x += (gx / gl) * 1.5; c.z += (gz / gl) * 1.5; c.vx *= 0.5; c.vz *= 0.5;
-      return hitResult;
+    if (coarse < -SC + 0.5) {
+      // The grid says far inside. Under a cliff that leans out over its foot
+      // that is still open water: the drawn shore decides. Really inside (it
+      // should not happen): straight out.
+      const e = shoreDist(c.x, c.z, 3);
+      if (e.d > 90 || e.d < -2) {
+        let gx = e.nx, gz = e.nz;
+        if (e.d > 90) { gx = landDist(c.x + 1.2, c.z) - landDist(c.x - 1.2, c.z); gz = landDist(c.x, c.z + 1.2) - landDist(c.x, c.z - 1.2); }
+        const gl = Math.hypot(gx, gz) || 1;
+        c.x += (gx / gl) * 1.5; c.z += (gz / gl) * 1.5; c.vx *= 0.5; c.vz *= 0.5;
+        return hitResult;
+      }
     }
     // Twice, so a hull in a corner is pushed clear of both sides.
     for (let pass = 0; pass < 2; pass++) {

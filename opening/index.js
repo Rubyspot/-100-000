@@ -41,6 +41,7 @@ const ASSETS = new URL('../assets/opening/', import.meta.url);
 const SCAN_MIN = 1.5;        // s: a sure wall (from the room setup) is taken from here on
 const SCAN_SURE = 2.3;       // a wall seen by the rays alone
 const SCAN_MAX = 3.1;        // no wall by now: the portal opens in the air
+const SCAN_LATE = 1.6;       // but this much later if the headset reads rooms and nothing of this one has come yet
 const WAVE_SPEED = 3.3;      // m/s, the ripple
 const GATHER_SEC = 0.42;     // the scan's marks run together into the spark
 const CHECK_SEC = 0.3;       // the rays look at the portal's very place this long
@@ -171,12 +172,13 @@ export function createOpening(ctx) {
 
   function runScan(f) {
     const k = s.t - s.started;
+    const max = SCAN_MAX + (!scan.surfaces.size && !scan.points.length && /plane-detection|mesh-detection|hit-test/.test(f.session?.enabledFeatures?.join() ?? '') ? SCAN_LATE : 0);
     scan.update({ frame: f.frame, ref: f.ref, time: s.t, head });
     surfaces.sync(scan);
     // The ripple; a second one if the room takes longer to read. It ends as
     // the portal's place is settled.
     let w = s.t - s.wave;
-    if (w > 1.75 && k < SCAN_MAX - 0.6 && s.phase === 'scan') {
+    if (w > 1.75 && k < max - 0.6 && s.phase === 'scan') {
       surfaces.startWave(_a.copy(player.eye).setY(0).addScaledVector(player.ahead, 0.35));
       s.wave = s.t; w = 0;
     }
@@ -205,7 +207,7 @@ export function createOpening(ctx) {
     if (k < SCAN_MIN) return;
     const checked = scan.checked(s.t);
     const sure = site?.sure && (checked < 0 || checked > CHECK_SEC) && (site.source !== 'rays' || k > SCAN_SURE || site.seen > 9);
-    if (sure || k > SCAN_MAX) choose(site?.sure ? site : null);
+    if (sure || k > max) choose(site?.sure ? site : null);
   }
 
   // The portal's place is settled: the marks run together there.

@@ -278,7 +278,11 @@ function tune(root, isJane) {
     o.castShadow = !m.transparent;
     o.receiveShadow = true;
     for (const k of ['map', 'normalMap', 'roughnessMap', 'emissiveMap']) if (m[k]) m[k].anisotropy = Math.min(LITE ? 8 : 16, max);
-    if (m.alphaTest > 0) m.alphaToCoverage = true;       // soft hair and leaf edges with MSAA
+    if (m.alphaTest > 0 && !m.transparent) {
+      m.alphaToCoverage = true;
+      Object.assign(m, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.ZeroFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor }); // its cut-out alpha stays out of the picture: the real room would shine through
+      o.renderOrder = 51; // after the sky (50)
+    }       // soft hair and leaf edges with MSAA
     if (m.transparent) m.depthWrite = false;
     if (!isJane && !m.userData.ao) { m.userData.ao = true; m.userData.fast = LITE && Q.get('fast') !== 'off' && m.metalness < 0.5 && !m.metalnessMap && (m.roughness >= 0.5 || !!m.roughnessMap); occluded(m); }
   });
@@ -458,7 +462,7 @@ function mergePlain(root) {
     for (const [n, b] of Object.entries(o.geometry.attributes)) { const q = new Float32Array(used.length * b.itemSize); used.forEach((v, i) => { for (let k = 0; k < b.itemSize; k++) q[i * b.itemSize + k] = b.getComponent(v, k); }); g.setAttribute(n, new THREE.BufferAttribute(q, b.itemSize)); }
     g.setIndex(go.map(v => at.get(v))); o.geometry.setIndex(stay); const m = new THREE.Mesh(g, o.material); m.receiveShadow = true; m.name = 'letters'; statue.attach(m);
   });
-  if (QUICK) houseRoot.traverse(o => { if (o.isMesh && !o.material.transparent) o.renderOrder = /^KB3D|Polypropylene_Blue|Carpet|WoodVeneer/.test(o.material.name) ? 2 : 1; });      // small things first, walls and floor behind them are then skipped
+  if (QUICK) houseRoot.traverse(o => { if (o.isMesh && !o.material.transparent) o.renderOrder = o.material.alphaTest > 0 ? 51 : /^KB3D|Polypropylene_Blue|Carpet|WoodVeneer/.test(o.material.name) ? 2 : 1; });      // small things first, walls and floor behind them are then skipped
 
   jane = j.scene; tune(jane, true);
   jane.traverse((o) => { if (o.isSkinnedMesh) o.frustumCulled = false; });
