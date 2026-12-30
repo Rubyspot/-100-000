@@ -163,6 +163,7 @@ export function createHud({ holder, camera, font, eyeY, embedded = false, goal =
     const lh = 60, y0 = 40 + (h - 96) / 2 - ((lines.length - 1) * lh) / 2 + 6;
     lines.slice(0, 3).forEach((l, n) => g.fillText(l, w / 2, y0 + n * lh, max));
     bubble.tex.needsUpdate = true;
+    if (!bubbleMesh.visible) bubbleMesh.position.y = eyeY - (panelMesh.visible ? 0.27 : 0.02);
     bubbleMesh.visible = true; bubbleUntil = now + seconds; bubblePop = 0;
   }
 
@@ -337,6 +338,8 @@ export function createHud({ holder, camera, font, eyeY, embedded = false, goal =
       const e = 1 + 0.35 * Math.sin(panelPop * Math.PI) * (1 - panelPop) + (panelPop < 1 ? -0.25 * (1 - panelPop) : 0);
       panelMesh.scale.setScalar(e);
       if (bubbleMesh.visible) {
+        // Under the big instructions while they are up, not over them.
+        bubbleMesh.position.y += ((panelMesh.visible ? eyeY - 0.27 : eyeY - 0.02) - bubbleMesh.position.y) * Math.min(1, dt * 8);
         bubblePop = Math.min(1, bubblePop + dt * 6);
         bubbleMesh.scale.setScalar(0.7 + 0.3 * bubblePop + 0.12 * Math.sin(bubblePop * Math.PI));
         if (now > bubbleUntil) bubbleMesh.visible = false;

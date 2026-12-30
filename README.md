@@ -1,5 +1,11 @@
 # $100,000 – opening
 
+**Dec 29, 2026:** the world past the portal is now Jane's house (`house/`), real
+geometry with her MetaHuman in it; `?world=room` brings the splat room back.
+`house/house.js` is generated from the house test page, so change it there.
+Jane's words are in `jane/persona.js`; `jane/voice/lines.json` names the sound
+file of each line.
+
 WebXR opening of the "$100,000" experience: mixed reality, "Seagulls Love Too"
 starts, a portal opens 1.05 m straight ahead of the player (every time, however
 the session before ended) onto the room's entrance, and a seagull glides out of it and
@@ -86,7 +92,7 @@ x,z), `?height=1.75` (Jane's height), `?sparks=0.35`
 (share of her splats that fly as sparks when she transforms, 1 = all), `?poses=sing,surf,heart` (her
 poses before the video, in order), `?after=<pose>` (a pose after it; none by default), `?hold=3` (seconds on each pose),
 `?morph=2` (seconds each change takes), `?outside=<url>` (another 360 image all round; `off` keeps
-a plain sky), `?outsideturn=90` (turns it, degrees), `?controls=0.4,0.32,45` (the video controls this far
+a plain sky), `?outsideturn=90` (turns it, degrees), `?controls=0.34,0.29,0` (the video controls this far
 below the eyes and out from them, metres, and this far round to the right, degrees), `?fly=2.4` and `?speed=0.3` (the flight through the portal:
 metres and m/s), `?quit=95` (the quit button's angle to the right; `off` hides it), `?music=0.55`
 (song volume, 0 mutes), `?between=0.5` ("On My Own" after the video and the race, as a part of that
@@ -116,32 +122,33 @@ rate and `?hz=0` leaves it alone.
 While it plays, three palm-sized buttons (8.4 cm) sit low at the player's right,
 within reach (`video-controls.js`): back 10 s, pause / play and close, with the
 playing time and the source's tag (8K+, 8K or 4K) above them. They stay on the
-whole time (Ilia, Nov 17), placed when the video starts 45° round to the right of
-the middle of the picture, 0.4 m under the eyes and 0.32 m out, turned to face
-the player (Ilia, Nov 18: "lower and on the right side 45 degrees";
-`?controls=0.4,0.32,45`).
-Press one with a fingertip, or point a controller (or a pinching hand) at it and
-pull the trigger (pinch); on a flat screen, click. Close goes back to the room
+whole time (Ilia, Nov 17), placed when the video starts in the middle, 0.34 m
+under the eyes and 0.29 m out, turned to face the player (Ilia, Dec 30: "in the
+center and little bit closer to viewer"; `?controls=0.34,0.29,0`).
+A press takes half a second, so a passing hand does nothing: hold a fingertip on
+a button, or point a controller (or a pinching hand) at it and hold the trigger
+(pinch) while the yellow ring fills; on a flat screen, click. Close goes back to the room
 and Jane.
 
-The video is Ilia's full 2:34 cut ("$100,000 Quest.mov", Nov 18), in three
+The video is Ilia's 2:36 cut with titles ("Quest.mov", Dec 30), in three
 copies:
 
 - **Original, "8K+"** (`ORIGINAL_SRC` in `main.js`): the master's 8000×4000,
   60 fps HEVC picture copied bit for bit, about 130 Mbit/s (2.5 GB), cut into
   fMP4 segments by `tools/segment-original.sh master.mov out_dir`.
 - **Light, "8K"** (`LIGHT_SRC`): the same size and frame rate at about
-  60 Mbit/s (1.2 GB), `tools/encode-8k-light.sh master.mov out_dir` (slow:
-  about 2 frames a second on 4 cores, so over an hour for the full cut).
-- **Copy, "4K"** (`video/` in this repo): 4096×2048 H.264 at the source frame
-  rate (30 Mbit/s, 0.6 GB), `tools/encode-video.sh master.mov video 30M`.
+  60 Mbit/s (1.2 GB), `tools/encode-8k-light.sh master.mov out_dir` (or
+  the same settings with `hevc_nvenc`, as on Dec 30, which is much faster).
+- **Copy, "4K"** (`video-titles/` in this repo): 4096×2048 H.264 at the source frame
+  rate (30 Mbit/s, 0.6 GB), `tools/encode-video.sh master.mov video-titles 30M`.
 
 The two 8K ones take about 1 GB and 0.5 GB per minute, more than GitHub Pages
 allows a site, so they are committed to the `video-8k` branch (never merged; its
 README says how to replace the video) and streamed from
-`https://raw.githubusercontent.com/Rubyspot/-100-000/video-8k/full/` and its
-`light/` folder (the branch's root and its own `light/` hold the earlier 66 s
-demo). All three are streamed with Media Source Extensions from `manifest.json`
+`https://raw.githubusercontent.com/Rubyspot/-100-000/video-8k/titles/` and its
+`light/` folder (`full/` there holds the cut without titles, the branch's root
+and its own `light/` the earlier 66 s demo). Give a new video new folder names:
+headsets keep the pieces of the old one on disk. All three are streamed with Media Source Extensions from `manifest.json`
 (`tools/manifest.py` writes it), so no file exceeds GitHub's 100 MB limit. A
 copy that is missing or can't be reached is skipped, and the next one plays.
 

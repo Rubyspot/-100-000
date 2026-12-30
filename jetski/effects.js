@@ -82,6 +82,66 @@ export function createWake(scene, ocean) {
   };
 }
 
+// Where a jetski comes down: a ring of foam that runs out over the waves and
+// churned white water that fades in the middle of it.
+export function createRings(scene, ocean) {
+  const N = 6, SEG = 28, R = [0, 0.45, 0.78, 1];
+  const per = (SEG + 1) * R.length;
+  const pos = new Float32Array(N * per * 3), at = new Float32Array(N * per * 2), idx = [];
+  for (let n = 0; n < N; n++) for (let r = 0; r < R.length - 1; r++) for (let i = 0; i < SEG; i++) {
+    const a = n * per + r * (SEG + 1) + i, b = a + SEG + 1;
+    idx.push(a, b, a + 1, a + 1, b, b + 1);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+  geo.setAttribute('uv', new THREE.BufferAttribute(at, 2).setUsage(THREE.DynamicDrawUsage)); // across the ring, how much is left
+  geo.setIndex(idx);
+  const mat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+    uniforms: { detailMap: { value: ocean.detail }, sunColor: ocean.uniforms.sunColor },
+    vertexShader: /* glsl */`
+      varying vec2 vUv; varying vec2 vW;
+      void main() { vUv = uv; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: /* glsl */`
+      uniform sampler2D detailMap; uniform vec3 sunColor; varying vec2 vUv; varying vec2 vW;
+      void main() {
+        float n = texture2D(detailMap, vW / 3.1).b * 0.75 + texture2D(detailMap, vW / 1.3).b * 0.6;
+        float edge = exp(-pow((vUv.x - 0.86) / 0.075, 2.0)) * (0.45 + n);
+        float middle = (1.0 - smoothstep(0.1, 0.85, vUv.x)) * smoothstep(0.35, 1.0, n + vUv.y * 0.45) * 0.8;
+        float a = clamp((edge + middle) * vUv.y, 0.0, 1.0);
+        if (a < 0.01) discard;
+        gl_FragColor = vec4(vec3(0.91, 0.96, 1.0) * (0.55 + 0.45 * sunColor), a * 0.92);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+  const live = Array.from({ length: N }, () => ({ x: 0, z: 0, size: 1, level: 0, age: 99 }));
+  let next = 0;
+  return {
+    hit(x, z, size, level) { Object.assign(live[next], { x, z, size, level, age: 0 }); next = (next + 1) % N; },
+    reset() { for (const l of live) l.age = 99; },
+    update(dt, t) {
+      let any = false;
+      live.forEach((l, n) => {
+        l.age += dt;
+        const k = Math.min(1, l.age / 2.6), left = l.level * (1 - k) * (1 - k), out = l.size * (0.6 + 3.2 * (1 - (1 - k) ** 2.4));
+        if (l.age > 2.6 && l.age - dt > 2.6) return;
+        any = any || l.age < 2.6;
+        for (let r = 0, v = n * per; r < R.length; r++) for (let i = 0; i <= SEG; i++, v++) {
+          const a = (i / SEG) * Math.PI * 2, x = l.x + Math.cos(a) * out * R[r], z = l.z + Math.sin(a) * out * R[r];
+          pos[v * 3] = x; pos[v * 3 + 1] = ocean.heightAt(x, z, t) + 0.05; pos[v * 3 + 2] = z;
+          at[v * 2] = R[r]; at[v * 2 + 1] = left;
+        }
+      });
+      mesh.visible = any;
+      geo.attributes.position.needsUpdate = geo.attributes.uv.needsUpdate = any;
+    },
+  };
+}
+
 // Spray off the jetskis: droplets that fly and fall back into the sea, and
 // mist that hangs, spreads and fades. Sheets peel off both sides of the bow
 // at speed, the jet throws a rooster tail, the outside of a hard turn throws
@@ -181,12 +241,13 @@ export function createSpray(scene, sunColor, sunDir) {
           rx * side * out + c.vx * 0.4, up, rz * side * out + c.vz * 0.4, mist ? 0.4 + R() * 0.35 : 0.05 + R() * 0.05, mist, waterY);
       }
     },
-    burst(x, y, z, strength) {
+    // vx, vz: the speed of whatever hit the water; the splash is carried along.
+    burst(x, y, z, strength, vx = 0, vz = 0) {
       const k = Math.sqrt(Math.max(0.2, strength));
       const n = Math.min(170, 30 + strength * 30);
       for (let i = 0; i < n; i++) {
         const a = Math.random() * Math.PI * 2, mist = i % 5 === 0, out = (1.2 + R() * 3.6) * k;
-        emit(x + Math.cos(a) * 0.9, y, z + Math.sin(a) * 0.9, Math.cos(a) * out, (1.8 + R() * 3.5) * k, Math.sin(a) * out,
+        emit(x + Math.cos(a) * 0.9, y, z + Math.sin(a) * 0.9, Math.cos(a) * out + vx, (1.8 + R() * 3.5) * k, Math.sin(a) * out + vz,
           mist ? 0.6 + R() * 0.6 : 0.06 + R() * 0.07, mist, y - 0.1);
       }
     },

@@ -20,8 +20,10 @@
 import * as THREE from 'three';
 import { createAvatar } from './avatar.js';
 import { AGENT_ID, MODE, STAND_DISTANCE, STAND_OFFSET } from './config.js';
-import { systemPrompt, FIRST_MESSAGES, SCRIPTED, backLines } from './persona.js';
+import { systemPrompt, FIRST_MESSAGES, SCRIPTED, backLines, WAITING, TOUCHED, VIDEO_START, CATCH } from './persona.js';
 import { makeCaption, makeJetskiButton } from './ui.js';
+import { createVoice } from './voice.js';
+import { makeLetters } from './letters.js';
 
 const JETSKI_URL = './jetski/';
 
@@ -36,8 +38,21 @@ export function createJane(api) {
   root.visible = false;
   scene.add(root);
 
+  // Her recorded voice, and her body in the house (house/house.js): it talks
+  // with her hands and face for as long as a line plays.
+  const voice = createVoice(api.listener);
+  const body = api.janeBody || null;
+  const mouth = new THREE.Vector3();
+  // Ilia, Dec 29: subtitles in place of the voice for now. ?voice=1 plays the
+  // voice files too.
+  const VOICE = new URLSearchParams(location.search).get('voice') === '1';
+  const letters = body ? makeLetters() : null; // pink 3D words in front of her
+  if (letters) api.scene.add(letters.mesh);
+
   const caption = makeCaption();
-  caption.position.set(0, 2.02, 0);
+  // (In the house she stands further away: bigger, and clear of her head.)
+  caption.position.set(0, body ? 2.32 : 2.02, 0);
+  if (body) caption.scale.setScalar(1.7);
   root.add(caption);
 
   // The floating jetski she offers after the video.
@@ -105,7 +120,7 @@ export function createJane(api) {
 
   const st = {
     phase: 'idle', // idle | welcome | video | after | jetski | back
-    shownAt: -1, t: 0, history: [], talking: false, offeredVideo: false,
+    shownAt: -1, t: 0, quietAt: Infinity, history: [], talking: false, offeredVideo: false,
     conv: null, connecting: false, leaving: false, result: null,
   };
 
@@ -126,17 +141,21 @@ export function createJane(api) {
   const cameraObj = () => (renderer.xr.isPresenting ? renderer.xr.getCamera() : camera);
   function headWorld() {
     const c = cameraObj();
+    // The headset's matrix on the rig: the guest walks and teleports in the house.
+    if (renderer.xr.isPresenting && api.rig) { api.rig.updateMatrixWorld(true); return new THREE.Vector3().setFromMatrixPosition(c.matrix).applyMatrix4(api.rig.matrixWorld); }
     c.updateMatrixWorld(true);
     return new THREE.Vector3().setFromMatrixPosition(c.matrixWorld);
   }
 
   // ---------- conversation ----------
 
+  let sayFor = 0; // how long the 3D words of her last line stay up, seconds
   function say(text, who = 'jane') {
     if (!text) return;
     st.history.push(`${who === 'jane' ? 'Jane' : 'Guest'}: ${text}`);
     if (st.history.length > 24) st.history.shift();
-    caption.userData.set(who === 'jane' ? text : null, who === 'user' ? text : undefined);
+    if (letters && who === 'jane') sayFor = letters.say(text);
+    else caption.userData.set(who === 'jane' ? text : null, who === 'user' ? text : undefined);
   }
 
   const tools = {
@@ -203,6 +222,7 @@ export function createJane(api) {
   function speak(line, then) {
     say(line);
     st.talking = true;
+    st.quietAt = Infinity;
     // Where the browser has no voice the speech ends at once: the caption
     // still stays up long enough to read before the next line.
     const readBy = performance.now() + 1200 + line.length * 45;
@@ -211,10 +231,24 @@ export function createJane(api) {
       if (finished) return;
       finished = true;
       st.talking = false;
+      st.quietAt = st.t;
       const wait = readBy - performance.now();
       if (!then) return;
       if (wait > 0) setTimeout(then, wait); else then();
     };
+    if (!VOICE && letters) { // silent: she "talks" for as long as her words are up
+      clearTimeout(scriptTimer);
+      scriptTimer = setTimeout(done, sayFor * 1000);
+      return;
+    }
+    if (voice.has(line)) {
+      if ('speechSynthesis' in window) speechSynthesis.cancel();
+      voice.play(line, { at: mouth.copy(root.position).setY(1.6), onEnd: done });
+      clearTimeout(scriptTimer);
+      scriptTimer = setTimeout(() => { if (st.talking) done(); }, 6000 + line.length * 110);
+      return;
+    }
+    voice.stop();
     if (!('speechSynthesis' in window)) { setTimeout(done, 1000 + line.length * 55); return; }
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(line.replace(/\*[^*]*\*/g, ''));
@@ -244,16 +278,36 @@ export function createJane(api) {
       // phase that began without it.
       if (i === lines.length - 1) showJetski();
       const { text, gesture, mood } = lines[i++];
-      if (gesture) avatar.gesture(gesture, st.t);
+      if (gesture) { avatar.gesture(gesture, st.t); body?.gesture(gesture); }
       if (mood) avatar.setMood(mood);
       speak(text, () => setTimeout(next, 450));
     };
     next();
   }
 
+  // Stops whatever she is saying.
+  function hush() {
+    scriptRun++;
+    clearTimeout(scriptTimer);
+    voice.stop();
+    letters?.clear();
+    if ('speechSynthesis' in window) speechSynthesis.cancel();
+    st.talking = false;
+  }
+  // Something short outside the script: she never talks over herself.
+  function remark({ text, gesture }) {
+    if (st.talking || st.conv || MODE !== 'scripted') return false;
+    if (gesture) { avatar.gesture(gesture, st.t); body?.gesture(gesture); }
+    speak(text);
+    return true;
+  }
+  const next = { waiting: 0, touched: 0 };
+
   function begin(phase, result = null) {
+    if (phase !== 'welcome') hush();
     st.phase = phase;
     st.result = result;
+    st.quietAt = Infinity;
     st.leaving = false;
     if (MODE === 'off') {
       // No host: the jetski still shows up after the video and after a ride.
@@ -281,8 +335,7 @@ export function createJane(api) {
     console.info('Jane: off to the jetski via', why);
     stopLive();
     clearTimeout(scriptTimer);
-    if ('speechSynthesis' in window) speechSynthesis.cancel();
-    st.talking = false;
+    hush();
     jetskiBtn.userData.hide();
     if (api.startJetski && api.startJetski()) {
       st.phase = 'jetski';
@@ -307,7 +360,8 @@ export function createJane(api) {
   addEventListener('scene:arrived', () => begin('welcome'));
   addEventListener('scene:video-start', () => {
     st.phase = 'video';
-    if ('speechSynthesis' in window) speechSynthesis.cancel();
+    hush();
+    if (VOICE) voice.play(VIDEO_START); // over the picture's first moment
     stopLive();
     root.visible = false;
     jetskiBtn.userData.hide();
@@ -320,13 +374,19 @@ export function createJane(api) {
   // The session is over: no more talking on the page left behind.
   addEventListener('scene:session-end', () => {
     st.phase = 'idle'; st.backIn = 0; st.leaving = false; st.talking = false;
-    scriptRun++;
-    clearTimeout(scriptTimer);
-    if ('speechSynthesis' in window) speechSynthesis.cancel();
+    hush();
     stopLive();
     root.visible = false;
     jetskiBtn.userData.hide();
   });
+
+  // Pointing at her, or touching her: she answers.
+  addEventListener('scene:jane-touched', () => { if (root.visible && remark(TOUCHED[next.touched % TOUCHED.length])) next.touched++; });
+  addEventListener('scene:bill-falls', () => { if (VOICE && voice.has(CATCH)) voice.play(CATCH); });
+  // Her words during the race (jetski/race.js).
+  addEventListener('scene:race-says', (e) => { if (VOICE && voice.has(e.detail)) voice.play(e.detail); });
+  api.renderer.domElement.addEventListener('pointerdown', () => api.listener.context.resume(), { once: true });
+  voice.ready.then(() => { if (VOICE) voice.load(); });
 
   // ---------- per frame ----------
 
@@ -334,14 +394,19 @@ export function createJane(api) {
   function update(t, dt, frame) {
     st.t = t;
     if (st.backIn > 0 && --st.backIn === 0) begin('back', st.backResult);
+    const loud = voice.update();
+    body?.talk(st.talking && root.visible, voice.playing ? loud : 0.5);
+    // Nobody has said or touched anything for a while: she keeps the guest company.
+    if (root.visible && !st.talking && st.t - st.quietAt > 14) { if (remark(WAITING[next.waiting % WAITING.length])) next.waiting++; }
     // The sequence was replayed: step out until the player arrives again.
     if ((root.visible || jetskiBtn.visible) && api.state && api.state.running && !api.state.arrived) {
       st.phase = 'idle';
       root.visible = false;
       jetskiBtn.userData.hide();
-      if ('speechSynthesis' in window) speechSynthesis.cancel();
+      hush();
       stopLive();
     }
+    if (letters && !root.visible) letters.mesh.visible = false;
     if (!root.visible && !jetskiBtn.visible) return;
     head.copy(headWorld());
     avatar.lookAt(head);
@@ -350,6 +415,8 @@ export function createJane(api) {
     let level = 0;
     if (st.conv && st.talking) {
       try { level = Math.min(1, st.conv.getOutputVolume() * 3.2); } catch { level = 0; }
+    } else if (voice.playing) {
+      level = loud;
     } else if (st.talking) {
       level = 0.35 + 0.35 * Math.sin(t * 17) * Math.sin(t * 6.3 + 1);
     }
@@ -361,6 +428,7 @@ export function createJane(api) {
     avatar.update(t, dt);
     caption.lookAt(head);
     caption.userData.update(t);
+    if (letters && root.visible) letters.update(t, root.position, head);
 
     if (jetskiBtn.visible) jetskiBtn.userData.update(t, head, renderer, frame, api.rig);
   }
@@ -377,6 +445,6 @@ export function createJane(api) {
     }
   }
 
-  window.__jane = { st, begin, tools, avatar, root, jetskiBtn, goJetski };
+  window.__jane = { voice, letters, st, begin, tools, avatar, root, jetskiBtn, goJetski };
   return { update, prepareMic };
 }

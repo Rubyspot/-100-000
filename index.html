@@ -29,10 +29,12 @@
   .card { background: rgba(42, 16, 48, .88); border: 5px solid var(--pink); border-radius: 28px;
     box-shadow: 0 0 0 3px var(--plum), 8px 10px 0 var(--yellow);
     padding: 26px 28px 24px; max-width: min(24rem, 38vw); width: 100%; box-sizing: border-box; }
-  h1 { margin: 0 0 22px; font-size: 3rem; line-height: 1; color: var(--yellow);
+  h1 { margin: 0 0 14px; font-size: 3rem; line-height: 1; color: var(--yellow);
     text-shadow: 3px 3px 0 var(--pink); letter-spacing: .01em; }
   h1 span { display: block; margin-top: 8px; font-size: 1.45rem; line-height: 1.15; color: var(--cream);
     text-shadow: 2px 2px 0 var(--plum); letter-spacing: .02em; }
+  .hands { display: inline-block; margin: 0 0 20px; padding: 6px 14px; border-radius: 999px; border: 2px solid var(--pink);
+    color: var(--cream); font-size: 1.05rem; line-height: 1.2; letter-spacing: .02em; }
   button { font: inherit; font-weight: 700; border: 3px solid var(--plum); border-radius: 999px; padding: 14px 22px; cursor: pointer; }
   button:disabled { opacity: .45; cursor: default; }
   #enterXr { background: var(--yellow); color: var(--plum); width: 100%; font-size: 1.25rem; }
@@ -43,7 +45,8 @@
   @media (max-aspect-ratio: 4/5) {
     #ui { align-items: flex-start; justify-content: center; padding: 16px; }
     .card { max-width: 24rem; padding: 18px 20px; }
-    h1 { font-size: 2.3rem; margin-bottom: 16px; }
+    h1 { font-size: 2.3rem; margin-bottom: 12px; }
+    .hands { margin-bottom: 14px; }
   }
 </style>
 <script type="importmap">
@@ -58,6 +61,7 @@
 <div id="ui">
   <div class="card">
     <h1>$100,000<span>musical experience</span></h1>
+    <p class="hands">Enable hand tracking</p>
     <button id="enterXr" disabled>Enter VR</button>
     <p class="status" id="status">Loading…</p>
   </div>

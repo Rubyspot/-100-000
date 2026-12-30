@@ -6991,6 +6991,28 @@ function WebGLProgram( renderer, cacheKey, parameters, bindingStates ) {
 
 	}
 
+	if ( parameters.multiview ) { // MULTIVIEW: the usual names, picked for the eye being drawn
+
+		const cut = ( prefix, names ) => names.reduce( ( p, n ) => p.replace( new RegExp( 'uniform (mat4|mat3|vec3) ' + n + ';' ), '' ), prefix );
+		// (Helper functions with an argument of the same name keep it to themselves.)
+		const own = ( code ) => code.replace( /\([^()]*\bmat4 viewMatrix\b[^()]*\)\s*\{[^{}]*\}/g, ( f ) => f.replace( /\bviewMatrix\b/g, 'viewArg' ) );
+		vertexShader = own( vertexShader );
+		fragmentShader = own( fragmentShader );
+		const eye = [
+			'#define MULTIVIEW',
+			'uniform mat4 mvView[2];', 'uniform vec3 mvCam[2];',
+			'#define viewMatrix mvView[gl_ViewID_OVR]', '#define cameraPosition mvCam[gl_ViewID_OVR]' ];
+		prefixVertex = [
+			'#extension GL_OVR_multiview2 : require', cut( prefixVertex, [ 'modelViewMatrix', 'projectionMatrix', 'viewMatrix', 'normalMatrix', 'cameraPosition' ] ).replace( '#define attribute in', 'layout(num_views = 2) in;\n#define attribute in' ),
+			...eye, 'uniform mat4 mvProj[2];', 'uniform mat4 mvModel[2];', 'uniform mat3 mvNormal[2];', 'uniform int mvEye;',
+			'#define projectionMatrix mvProj[gl_ViewID_OVR]', '#define modelViewMatrix mvModel[gl_ViewID_OVR]', '#define normalMatrix mvNormal[gl_ViewID_OVR]',
+			'#define main mvMain', '' ].join( '\n' );
+		// Things for one eye only (the 180 video) leave the other eye's picture.
+		vertexShader += '\n#undef main\nvoid main() { mvMain(); if ( mvEye >= 0 && int( gl_ViewID_OVR ) != mvEye ) gl_Position = vec4( 0.0, 0.0, 2.0, 1.0 ); }\n';
+		prefixFragment = [ '#extension GL_OVR_multiview2 : require', cut( prefixFragment, [ 'viewMatrix', 'cameraPosition' ] ), ...eye, '' ].join( '\n' );
+
+	}
+
 	const vertexGlsl = versionString + prefixVertex + vertexShader;
 	const fragmentGlsl = versionString + prefixFragment + fragmentShader;
 
@@ -7655,6 +7677,7 @@ function WebGLPrograms( renderer, environments, extensions, capabilities, bindin
 			numLightProbes: lights.numLightProbes,
 
 			numLightProbeGrids: lightProbeGrids.length,
+			multiview: renderer.xr.useMultiview( currentRenderTarget ) && material.isRawShaderMaterial !== true,
 
 			numClippingPlanes: clipping.numPlanes,
 			numClipIntersection: clipping.numIntersection,
@@ -7796,6 +7819,8 @@ function WebGLPrograms( renderer, environments, extensions, capabilities, bindin
 	}
 
 	function getProgramCacheKeyBooleans( array, parameters ) {
+
+		array.push( parameters.multiview ? 'multiview' : '' );
 
 		_programLayers.disableAll();
 
@@ -14131,6 +14156,9 @@ class WebXRManager extends EventDispatcher {
 
 			glBaseLayer = null;
 			glProjLayer = null;
+			if ( mvFramebuffer !== null ) gl.deleteFramebuffer( mvFramebuffer );
+			mvFramebuffer = null;
+			mvExt = null;
 			glBinding = null;
 			session = null;
 			newRenderTarget = null;
@@ -14279,6 +14307,12 @@ class WebXRManager extends EventDispatcher {
 
 		};
 
+		// MULTIVIEW: both eyes drawn in one pass where the headset can.
+		let mvExt = null, mvFramebuffer = null, mvSamples = 0, mvDepth = 0;
+		this.multiview = false;
+		this.multiviewWarm = false; // true while compiling ahead of the session
+		this.useMultiview = ( target ) => target === null ? this.multiviewWarm : mvExt !== null && target !== undefined && target.isXRRenderTarget === true;
+
 		/**
 		 * After a XR session has been requested usually with one of the `*Button` modules, it
 		 * is injected into the renderer with this method. This method triggers the start of
@@ -14372,6 +14406,16 @@ class WebXRManager extends EventDispatcher {
 						scaleFactor: framebufferScaleFactor
 					};
 
+					mvExt = null;
+					if ( this.multiview === true && session.enabledFeatures && session.enabledFeatures.includes( 'layers' ) ) {
+
+						const base = gl.getExtension( 'OVR_multiview2' ), oculus = gl.getExtension( 'OCULUS_multiview' );
+						const name = attributes.antialias ? 'framebufferTextureMultisampleMultiviewOVR' : 'framebufferTextureMultiviewOVR';
+						mvExt = base && [ base, oculus ].find( ( e ) => e && e[ name ] ) || null;
+						if ( mvExt ) projectionlayerInit.textureType = 'texture-array';
+
+					}
+
 					glBinding = this.getBinding();
 
 					glProjLayer = glBinding.createProjectionLayer( projectionlayerInit );
@@ -14390,12 +14434,20 @@ class WebXRManager extends EventDispatcher {
 							depthTexture: new DepthTexture( glProjLayer.textureWidth, glProjLayer.textureHeight, depthType, undefined, undefined, undefined, undefined, undefined, undefined, depthFormat ),
 							stencilBuffer: attributes.stencil,
 							colorSpace: renderer.outputColorSpace,
-							samples: attributes.antialias ? 4 : 0,
+							samples: attributes.antialias && ! mvExt ? 4 : 0,
 							resolveDepthBuffer: ( glProjLayer.ignoreDepthValues === false ),
 							resolveStencilBuffer: ( glProjLayer.ignoreDepthValues === false ),
 							storeMultisampledDepthBuffer: ( glProjLayer.ignoreDepthValues === false ),
 							storeMultisampledStencilBuffer: ( glProjLayer.ignoreDepthValues === false )
 						} );
+
+				}
+
+				if ( mvExt ) {
+
+					mvFramebuffer = gl.createFramebuffer();
+					mvSamples = attributes.antialias ? 4 : 0;
+					mvDepth = attributes.stencil ? gl.DEPTH_STENCIL_ATTACHMENT : gl.DEPTH_ATTACHMENT;
 
 				}
 
@@ -14860,7 +14912,22 @@ class WebXRManager extends EventDispatcher {
 						viewport = glSubImage.viewport;
 
 						// For side-by-side projection, we only produce a single texture for both eyes.
-						if ( i === 0 ) {
+						if ( mvExt !== null ) {
+
+							if ( i === 0 ) {
+
+								// The texture changes every frame: hang this frame's into the framebuffer.
+								renderer.setRenderTargetFramebuffer( newRenderTarget, mvFramebuffer );
+								renderer.setRenderTarget( newRenderTarget );
+								const attach = ( where, texture ) => mvSamples > 0
+									? mvExt.framebufferTextureMultisampleMultiviewOVR( gl.DRAW_FRAMEBUFFER, where, texture, 0, mvSamples, 0, 2 )
+									: mvExt.framebufferTextureMultiviewOVR( gl.DRAW_FRAMEBUFFER, where, texture, 0, 0, 2 );
+								attach( gl.COLOR_ATTACHMENT0, glSubImage.colorTexture );
+								if ( glSubImage.depthStencilTexture ) attach( mvDepth, glSubImage.depthStencilTexture );
+
+							}
+
+						} else if ( i === 0 ) {
 
 							renderer.setRenderTargetTextures(
 								newRenderTarget,
@@ -14977,6 +15044,9 @@ class WebXRManager extends EventDispatcher {
 			}
 
 			if ( onAnimationFrameCallback ) onAnimationFrameCallback( time, frame );
+
+			// Depth is not needed after the frame: the headset's chip need not store it.
+			if ( mvExt !== null && pose !== null && glProjLayer !== null && glProjLayer.ignoreDepthValues !== false && renderer.getRenderTarget() === newRenderTarget ) gl.invalidateFramebuffer( gl.DRAW_FRAMEBUFFER, [ mvDepth ] );
 
 			if ( frame.detectedPlanes ) {
 
@@ -16387,6 +16457,8 @@ class WebGLRenderer {
 		// camera matrices cache
 
 		const _projScreenMatrix = new Matrix4();
+		const _mvProj = new Float32Array( 32 ), _mvView = new Float32Array( 32 ), _mvModel = new Float32Array( 32 ), _mvNormal = new Float32Array( 18 ), _mvCam = new Float32Array( 6 );
+		const _mvMat4 = new Matrix4(), _mvMat3 = new Matrix3();
 
 		const _vector3 = new Vector3();
 
@@ -17806,7 +17878,8 @@ class WebGLRenderer {
 
 					if ( _renderBackground ) background.render( scene );
 
-					for ( let i = 0, l = cameras.length; i < l; i ++ ) {
+					if ( xr.useMultiview( _currentRenderTarget ) ) renderScene( currentRenderList, scene, camera, cameras[ 0 ].viewport );
+					else for ( let i = 0, l = cameras.length; i < l; i ++ ) {
 
 						const camera2 = cameras[ i ];
 
@@ -18016,7 +18089,7 @@ class WebGLRenderer {
 
 			const { opaque: opaqueObjects, transmissive: transmissiveObjects, transparent: transparentObjects } = currentRenderList;
 
-			currentRenderState.setupLightsView( camera );
+			currentRenderState.setupLightsView( camera.isArrayCamera === true ? camera.cameras[ 0 ] : camera );
 
 			if ( _clippingEnabled === true ) clipping.setGlobalState( _this.clippingPlanes, camera );
 
@@ -18377,6 +18450,7 @@ class WebGLRenderer {
 			materialProperties.vertexAlphas = parameters.vertexAlphas;
 			materialProperties.vertexTangents = parameters.vertexTangents;
 			materialProperties.toneMapping = parameters.toneMapping;
+			materialProperties.multiview = parameters.multiview;
 
 		}
 
@@ -18552,6 +18626,10 @@ class WebGLRenderer {
 
 					needsProgramChange = true;
 
+				} else if ( materialProperties.multiview !== ( xr.useMultiview( _currentRenderTarget ) && material.isRawShaderMaterial !== true ) ) {
+
+					needsProgramChange = true;
+
 				} else if ( materialProperties.toneMapping !== toneMapping ) {
 
 					needsProgramChange = true;
@@ -18643,6 +18721,21 @@ class WebGLRenderer {
 				p_uniforms.setValue( _gl, 'projectionMatrix', camera.projectionMatrix );
 
 				p_uniforms.setValue( _gl, 'viewMatrix', camera.matrixWorldInverse );
+
+				if ( materialProperties.multiview ) {
+
+					camera.cameras.forEach( ( c, i ) => {
+
+						c.projectionMatrix.toArray( _mvProj, i * 16 );
+						c.matrixWorldInverse.toArray( _mvView, i * 16 );
+						_vector3.setFromMatrixPosition( c.matrixWorld ).toArray( _mvCam, i * 3 );
+
+					} );
+					p_uniforms.setValue( _gl, 'mvProj', _mvProj );
+					p_uniforms.setValue( _gl, 'mvView', _mvView );
+					p_uniforms.setValue( _gl, 'mvCam', _mvCam );
+
+				}
 
 				const uCamPos = p_uniforms.map.cameraPosition;
 
@@ -18843,6 +18936,23 @@ class WebGLRenderer {
 			}
 
 			// common matrices
+
+			if ( materialProperties.multiview ) {
+
+				const eyes = camera.cameras;
+				for ( let i = 0; i < 2; i ++ ) {
+
+					_mvMat4.multiplyMatrices( eyes[ i ].matrixWorldInverse, object.matrixWorld ).toArray( _mvModel, i * 16 );
+					_mvMat3.getNormalMatrix( _mvMat4 ).toArray( _mvNormal, i * 9 );
+
+				}
+
+				p_uniforms.setValue( _gl, 'mvModel', _mvModel );
+				p_uniforms.setValue( _gl, 'mvNormal', _mvNormal );
+				const left = object.layers.test( eyes[ 0 ].layers ), right = object.layers.test( eyes[ 1 ].layers );
+				p_uniforms.setValue( _gl, 'mvEye', left === right ? - 1 : left ? 0 : 1 );
+
+			}
 
 			p_uniforms.setValue( _gl, 'modelViewMatrix', object.modelViewMatrix );
 			p_uniforms.setValue( _gl, 'normalMatrix', object.normalMatrix );

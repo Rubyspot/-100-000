@@ -19,8 +19,9 @@ import { createSky, SUN_DIR, HAZE_COLOR } from './sky.js';
 import { createOcean } from './ocean.js';
 import { buildWorld, loadWorldTextures, YELLOW, RAMP_LEN } from './world.js';
 import { Craft, bumpCrafts } from './craft.js';
+import { createScan } from './scan.js';
 import { loadJetski, makeJetski, makeGloves, makeJaneRider, makeSimpleRider, SEAT, JET_BLACK } from './models.js';
-import { createWake, createSpray, createStreaks, createConfetti } from './effects.js';
+import { createWake, createSpray, createStreaks, createConfetti, createRings } from './effects.js';
 import { Sfx } from './sfx.js';
 import { createControls } from './controls.js';
 import { createHud, loadFonts, money, clock, COLORS } from './hud.js';
@@ -34,8 +35,12 @@ const TRACKS = ['indecision-let-that-go.mp3', 'seagulls-love-too.mp3', 'on-my-ow
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const clamp = THREE.MathUtils.clamp;
 
+const JANE_PINK = 0xff3f9c, JANE_WHITE = 0xf6f3ef; // her jetski
 export function createRace({ renderer, embedded = false, onExit = null, options = {} }) {
   const O = {
+    // Jane: her pace, how hard she chases (metres behind, thrust), where she
+    // waits (metres ahead, throttle), and the part of the lap after which she never does.
+    rival: { pace: 1, chase: [[-3, 1.07], [-12, 1.17], [-45, 1.38]], wait: [[18, 0.9], [36, 0.78], [65, 0.64]], sprint: 0.86 },
     autopilot: false,      // true, 'wander' or 'sloppy': rides by itself, for testing
     chase: false, map: 0,  // flat previews from behind (or 'jane': looking at her) and from above
     look: null,            // flat preview: pitch of the rider's view, radians
@@ -80,9 +85,11 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
   scene.add(sun);
 
   // Filled in by build().
-  let sky, world, ocean, course, hud, gulls, controls, sfx, spray, confetti, streaks, spark = null;
+  let sky, world, ocean, course, hud, gulls, controls, sfx, spray, confetti, streaks, spark = null, scan = null;
   const player = { craft: new Craft(), ski: null, wake: null, gloves: null };
   const jane = { craft: new Craft(), ski: null, wake: null, rider: null };
+  let rings = null;
+  const plunge = { y: 0, vy: 0, p: 0, vp: 0 }; // her hull under the waterline after a landing: down (m), then rearing up out of its own splash (radians), on springs
   const layout = { grips: [new THREE.Vector3(), new THREE.Vector3()], pivot: new THREE.Vector3(), fit: new THREE.Vector3() };
   let eyeY = 1.5;
   let built = false, active = false, backAside = false;
@@ -111,7 +118,7 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
     scene.environment = sky.env;
 
     player.ski = makeJetski(YELLOW, sky.env, { riser: O.riser, below: O.below, ahead: O.ahead, accent: JET_BLACK });
-    jane.ski = makeJetski(JET_BLACK, sky.env, { riser: 0, accent: YELLOW }); // the stock bar: her scan's hands are at its height
+    jane.ski = makeJetski(JANE_PINK, sky.env, { riser: 0, accent: JANE_WHITE }); // the stock bar: her scan's hands are at its height
     player.gloves = makeGloves(player.ski);
     scene.add(player.ski.root, jane.ski.root);
     eyeY = player.ski.eye.y;
@@ -124,10 +131,11 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
     const sparkLib = await sparkP;
     if (sparkLib) {
       try {
-        spark = new sparkLib.SparkRenderer({ renderer, maxStdDev: 2.4 });
+        jane.rider = makeJaneRider(jane.ski, sparkLib.SplatMesh);
+        scan = createScan({ renderer, SparkRenderer: sparkLib.SparkRenderer, rider: jane.rider, options: { maxStdDev: 2.4 } });
+        spark = scan.spark;
         spark.blurAmount = 0.1; // Jane's scan is Postshot's anti-aliased kind (as in the room)
         scene.add(spark);
-        jane.rider = makeJaneRider(jane.ski, sparkLib.SplatMesh);
         jane.rider.ready.catch(() => { jane.rider.stand.removeFromParent(); makeSimpleRider(jane.ski); });
       } catch { spark = null; }
     }
@@ -138,6 +146,7 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
     await sfx.loadEngine(); // a small module; the engines made at the start use it
     player.wake = createWake(scene, ocean);
     jane.wake = createWake(scene, ocean);
+    rings = createRings(scene, ocean);
     spray = createSpray(scene, sky.uniforms.sunColor.value, SUN_DIR);
     confetti = createConfetti(scene);
     streaks = O.streaks ? createStreaks(holder) : null;
@@ -159,6 +168,12 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
     const unseen = [...handMeshes.group.children, quit.root];
     for (const o of unseen) o.visible = true;
     try { await renderer.compileAsync(scene, camera); } catch { /* compiled on first use instead */ }
+    // And the one-pass versions for the headset (vendor/three.module.js, MULTIVIEW).
+    if (renderer.xr.multiview && navigator.xr && renderer.getContext().getExtension('OVR_multiview2')) {
+      renderer.xr.multiviewWarm = true;
+      try { renderer.compile(scene, camera); } catch { /* compiled on first use instead */ }
+      renderer.xr.multiviewWarm = false;
+    }
     for (const o of unseen) o.visible = false;
     if (embedded && !renderer.xr.isPresenting) {
       const size = renderer.getSize(new THREE.Vector2());
@@ -193,7 +208,7 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
     Object.assign(ai, { dist: d0, idx: i, finish: null, side: 0 });
     viewY = player.craft.y;
     layout.fit.set(0, 0, 0);
-    player.wake.reset(); jane.wake.reset();
+    player.wake.reset(); jane.wake.reset(); rings.reset(); plunge.y = plunge.vy = plunge.p = plunge.vp = 0;
     gulls.reset(elapsed);
     controls.release();
     hud.results(null, elapsed);
@@ -206,6 +221,7 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
     if (!force && elapsed - race.barkAt < 6) return false;
     race.barkAt = elapsed;
     hud.say(text, elapsed);
+    dispatchEvent(new CustomEvent('scene:race-says', { detail: text })); // her voice (jane/voice.js)
     return true;
   }
   const pick = (list) => list[(Math.random() * list.length) | 0];
@@ -343,16 +359,15 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
     if (Math.hypot(dx, dz) < (parked ? 26 : 9)) side = (dx * r.x + dz * r.z > 0 ? -1 : 1) * room;
     ai.side += (side - ai.side) * Math.min(1, dt * 1.5);
     let throttle = 1;
-    c.thrustScale = 0.97;
+    c.thrustScale = O.rival.pace;
     if (ai.finish !== null) throttle = 0.3;
     else {
-      // Rubber band: she waits when she gets ahead, and digs in when far behind,
-      // so the race stays close and a tidy lap beats her.
-      const gap = ai.dist - race.dist;
-      if (gap > 30) throttle = 0.72;
-      else if (gap > 12) throttle = 0.88;
-      else if (gap < -60) c.thrustScale = 1.3;
-      else if (gap < -25) c.thrustScale = 1.15;
+      // She rides to win (Ilia, Dec 29: "more competitive so it's harder to
+      // win"): pushes as soon as she is behind, eases off only when well ahead,
+      // and not at all on the last stretch.
+      const gap = ai.dist - race.dist, last = ai.dist > course.length * O.rival.sprint;
+      for (const [behind, push] of O.rival.chase) if (gap < behind) c.thrustScale = push;
+      if (!last) for (const [ahead, ease] of O.rival.wait) if (gap > ahead) throttle = ease;
     }
     return { throttle, steer: follow(c, ai, ai.side, 2.8) };
   }
@@ -414,15 +429,18 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
     slapCool -= dt;
     for (const c of [pc, jc]) {
       if (c === pc && c.landing > 0.35 && c.landing < 1.5 && slapCool < 0) { sfx.slap(c.landing); slapCool = 0.18; }
+      if (c === jc && c.landing > 0.6) { plunge.vy = -Math.min(4, c.landing * 0.8); plunge.vp = Math.min(2.6, c.landing * 0.55); }
       if (c.landing < 1.5) continue;
+      if (c === jc && racing) c.boost = Math.max(c.boost, 0.8); // off a ramp she gets her push too
       const w = ocean.heightAt(c.x, c.z, elapsed);
       sfx.splash(c.landing, c === pc ? null : _a.set(c.x, w, c.z));
-      spray.burst(c.x, w + 0.1, c.z, c.landing);
+      spray.burst(c.x, w + 0.1, c.z, c.landing * 1.1, c.vx * 0.6, c.vz * 0.6);
+      rings.hit(c.x, c.z, 1.1 + c.landing * 0.16, Math.min(1, c.landing * 0.22));
       if (c === pc) {
         if (race.airPeak > 0.8 && racing) {
           pc.boost = Math.max(pc.boost, 0.7 + Math.min(1.1, race.airPeak - 0.8));
           sfx.boost();
-          bark(pick(race.airPeak > 1.3 ? ['Whoa! Big air!', 'You can fly?!'] : ['Nice jump!', 'Stuck the landing!']));
+          bark(pick(race.airPeak > 1.3 ? ['Whoa! Big air!', 'You can fly?!'] : ['Woo! Nice jump!', 'Stuck the landing!']));
         }
         race.airPeak = 0;
       }
@@ -464,9 +482,13 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
     ps.root.rotation.y = pc.yaw;
     ps.body.rotation.set(pc.pitch, 0, pc.lean * 0.35, 'YXZ');
     ps.bar.rotation.y = pc.steer * 0.42;
-    js.root.position.set(jc.x, jc.y, jc.z);
+    for (let i = 0, e = Math.min(dt, 0.05) / 4; i < 4; i++) {
+      plunge.vy += (-26 * plunge.y - 5 * plunge.vy) * e; plunge.y += plunge.vy * e;
+      plunge.vp += (-17 * plunge.p - 4 * plunge.vp) * e; plunge.p += plunge.vp * e;
+    }
+    js.root.position.set(jc.x, jc.y + plunge.y, jc.z);
     js.root.rotation.y = jc.yaw;
-    js.body.rotation.set(jc.pitch, 0, jc.lean, 'YXZ');
+    js.body.rotation.set(jc.pitch + plunge.p, 0, jc.lean, 'YXZ');
     js.bar.rotation.y = jc.steer * 0.35;
     // The view follows the hull's height (jumps included) without its jitter.
     const rest = -0.2;
@@ -556,9 +578,10 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
         else if (xr) hud.panel('GRAB THE BAR', 'Sit down. Hands: fists on the grips, the right one is the throttle. Controllers: right trigger.', { size: 120 });
         else hud.panel('PRESS SPACE', 'W or ↑ go · A / D or ← → steer', { size: 120 });
       }
-      if (!race.greeted && now - race.readyAt > 1.2) { race.greeted = true; bark('Follow the gulls and grab the cash!', true); }
+      if (!race.greeted && now - race.readyAt > 1.2) { race.greeted = true; bark('One lap around the island. Follow the trail of bills the seagulls drop.', true); }
       if ((input.engaged || O.autopilot) && calibrated && now - race.readyAt > 0.6) {
         race.state = 'countdown'; race.countdown = 3; race.lastBeep = 4;
+        dispatchEvent(new CustomEvent('scene:race-says', { detail: 'Three, two, one… let’s get crispy!' }));
         hud.gripHint(false);
         if (O.music) sfx.restartMusic();
       }
@@ -614,7 +637,7 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
         race.msgUntil = now + 0.3;
       }
       else if (now > race.msgUntil) hud.panel('');
-      if (!race.lastCanal && race.dist > course.cpIdx[22] * course.step) { race.lastCanal = true; bark('Last canal! Stay in the flow!', true); }
+      if (!race.lastCanal && race.dist > course.cpIdx[22] * course.step) { race.lastCanal = true; bark('Last stretch! Go go go!', true); }
       if (race.dist >= course.length) {
         race.finish = race.clock; race.state = 'done'; race.doneAt = now;
         const won = ai.finish === null, s = gulls.state, rich = s.money >= GOAL;
@@ -654,6 +677,7 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
     player.wake.setTint(boostK);
     player.wake.update(dt, elapsed, pc.x, pc.z, pc.yaw, pc.speed, pc.wet);
     jane.wake.update(dt, elapsed, jc.x, jc.z, jc.yaw, jc.speed, jc.wet);
+    rings.update(dt, elapsed);
     camera.getWorldPosition(_cam);
     const eyes = renderer.xr.isPresenting ? renderer.xr.getCamera().cameras : null;
     spray.view(_cam, (eyes && eyes.length ? eyes[0].viewport.w : renderer.domElement.height) || 1600);
@@ -711,6 +735,7 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
     hud.fade(fadeV);
     hud.update(dt, now);
 
+    scan?.update(camera);
     if (!skipRender) {
       const tone = renderer.toneMapping, exp = renderer.toneMappingExposure;
       renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = O.exposure;
@@ -818,7 +843,7 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
     get active() { return active; },
     get state() { return race.state; },
     summary,
-    debug: { race, ai, player, jane, layout, options: O, get world() { return world; }, get gulls() { return gulls; }, get controls() { return controls; }, get hud() { return hud; }, get sfx() { return sfx; }, get engines() { return [engineP, engineJ]; }, get ocean() { return ocean; }, get sky() { return sky; }, get spark() { return spark; }, rig, holder, respawn, handMeshes, quit },
+    debug: { get scan() { return scan; }, race, ai, player, jane, layout, options: O, get world() { return world; }, get gulls() { return gulls; }, get controls() { return controls; }, get hud() { return hud; }, get sfx() { return sfx; }, get engines() { return [engineP, engineJ]; }, get ocean() { return ocean; }, get sky() { return sky; }, get spark() { return spark; }, rig, holder, respawn, handMeshes, quit },
   };
   return api;
 }

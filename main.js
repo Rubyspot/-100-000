@@ -22,6 +22,8 @@ import { createQuitButton } from './quit-button.js';
 import { createPlayButton } from './play-button.js';
 import { createJane } from './jane/jane.js';
 import { createSplatJane, JANE_SCANS } from './jane/splat-jane.js';
+import { createHouse, START as HOUSE_START, JANE_AT as HOUSE_JANE } from './house/house.js';
+import { createOpening, OPENING_FEATURES } from './opening/index.js';
 
 const params = new URLSearchParams(location.search);
 const num = (name, def) => {
@@ -31,23 +33,24 @@ const num = (name, def) => {
 const USE_LOD = params.get('lod') !== '0';
 const DEBUG = params.has('debug');
 const FLY_SPEED = num('speed', 0.3); // m/s, constant
-// Untouched 8K60 HEVC master of the full 2:34 cut (tools/segment-original.sh,
+// Untouched 8K60 HEVC master of the cut with titles (Ilia, Dec 30; tools/segment-original.sh,
 // 130 Mbit/s, 2.5 GB): too big for GitHub Pages (1 GB a site), so it lives in
-// the full/ folder of the video-8k branch and streams from GitHub's raw file
-// server. Next to it, in full/light/, is the same 8K picture at 60 Mbit/s
+// the titles/ folder of the video-8k branch and streams from GitHub's raw file
+// server. Next to it, in titles/light/, is the same 8K picture at 60 Mbit/s
 // (tools/encode-8k-light.sh) for connections that can't keep up with the
 // master. The headset loads the best of the two it can ahead of time and plays
 // the one that will run without stalling (video.js). Ilia, Nov 18: "video
 // always 8k": on a connection too slow for both, the lighter one plays anyway
 // and waits for what it needs, rather than giving way to the 4K H.264 copy in
-// ./video/. That one is the headset's last resort, only for one that can't
+// ./video-titles/. That one is the headset's last resort, only for one that can't
 // decode the 8K at all (or whose decoder gives up on both), and is all a flat
 // screen or a phone needs. (The branch's root and its light/ still hold the
-// 66 s demo cut, which nothing plays any more.)
+// 66 s demo cut and its full/ the cut without titles; nothing plays them any
+// more. A new video always gets new folder names: headsets keep the old one's pieces on disk.)
 // ?video=original, light, 8k (both 8K ones) or 4k picks; ?video=<folder>/,<folder>/ lists others.
-const ORIGINAL_SRC = 'https://raw.githubusercontent.com/Rubyspot/-100-000/video-8k/full/';
+const ORIGINAL_SRC = 'https://raw.githubusercontent.com/Rubyspot/-100-000/video-8k/titles/';
 const LIGHT_SRC = `${ORIGINAL_SRC}light/`;
-const COPY_SRC = './video/';
+const COPY_SRC = './video-titles/';
 const IS_HEADSET = /OculusBrowser|Quest/i.test(navigator.userAgent);
 const VIDEO_SRC = (() => {
   const named = { original: [ORIGINAL_SRC], light: [LIGHT_SRC], '8k': [ORIGINAL_SRC, LIGHT_SRC], '4k': [COPY_SRC] };
@@ -63,6 +66,10 @@ const VIDEO_LAST_RESORT = IS_HEADSET && !params.get('video') ? [COPY_SRC] : [];
 // and palms all round (400k of its 3.7M splats, no SH, shifted so the deck is
 // at the real floor). ?scan=<url> and ?floor=<metres> override.
 const STAGE = params.get('world') === 'stage';
+// Since Dec 29 the world is Jane's house (house/house.js): real geometry with
+// Jane's MetaHuman in it, moving all the time. ?world=room brings the splat
+// room and her splat scans back, ?world=stage the splat huts.
+const HOUSE = !STAGE && params.get('world') !== 'room' && !params.get('scan');
 // ?room=2 tries Ilia's "Room splat 2" (Nov 18, 19:38 UTC: the same room in
 // the same place; 400k of its 4.9M splats, no SH). Ilia, 19:53: "roll back",
 // so the first room (assets/room-400k.sog) is the room.
@@ -83,8 +90,11 @@ const SPARK_KNOBS = {
   coneFoveate: num('cone', 0.3),
   behindFoveate: num('behind', 0.1),
 };
+// The house is drawn sharper than the splats were, and without the blurred
+// border (Ilia, Dec 28: it showed as a rectangle fixed to the view).
 const FB = Math.min(1.5, Math.max(0.3, num('fb', 0.8)));
-const FFR = Math.min(1, Math.max(0, num('ffr', 1)));
+const FFR = Math.min(1, Math.max(0, num('ffr', HOUSE ? 0 : 1)));
+const RACE_FFR = Math.min(1, Math.max(0, num('raceffr', HOUSE ? 0 : 1)));
 // Where Jane stands, in the scan's own x,z. In the room: clear floor right of
 // the coffee table, 0.5 m further right than the first spot (Ilia, Nov 16),
 // as on the test page. On the stage: its origin, on the deck in front of the
@@ -126,7 +136,7 @@ const statusEl = $('status');
 // No multisampling: it does nothing for splats and costs frame rate. The
 // jetski race's islands and jetskis do get smoother edges with it, so ?aa=1
 // turns it on for the whole session, to compare in the headset.
-const renderer = new THREE.WebGLRenderer({ antialias: params.get('aa') === '1', alpha: true, stencil: true });
+const renderer = new THREE.WebGLRenderer({ antialias: params.has('aa') ? params.get('aa') === '1' : HOUSE, alpha: true, stencil: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.setClearColor(0x000000, 0);
@@ -134,6 +144,9 @@ renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
 renderer.xr.setFoveation(FFR);
 renderer.xr.setFramebufferScaleFactor(FB);
+// Both eyes in one pass (vendor/three.module.js, MULTIVIEW); the splat room
+// needs Spark, which draws eye by eye. ?mv=0 turns it off.
+renderer.xr.multiview = HOUSE && params.get('mv') !== '0';
 document.body.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -162,6 +175,7 @@ scene.add(sun);
 const spark = new SparkRenderer({ renderer, ...SPARK_KNOBS });
 Object.assign(spark, SPARK_KNOBS);
 scene.add(spark);
+if (HOUSE) spark.visible = false; // no splats in this world: Spark has nothing to do in it
 
 // Everything the scene places is relative to where the player's head was
 // when the sequence started: forward is -Z, the floor is y = 0.
@@ -314,6 +328,7 @@ const sky = new THREE.Mesh(skyGeo, maskToPortal(new THREE.MeshBasicMaterial({
 })));
 sky.renderOrder = -50;
 worldRoot.add(sky);
+if (HOUSE) sky.visible = false; // the house has its own
 
 // Outside the world, all round: Ilia's 360 render (Nov 18,
 // "Mono_NewLevelSequence1", 16000 px square, here 6144x3072) of the place the
@@ -326,7 +341,7 @@ worldRoot.add(sky);
 // texels a degree it is about as sharp as the headset shows it, and that
 // saves 24 MB of graphics memory. It is in before the Start buttons unlock.
 const OUTSIDE_URL = params.get('outside') || './assets/outside.jpg';
-const outsideReady = OUTSIDE_URL === 'off' ? Promise.resolve() : new THREE.TextureLoader().loadAsync(OUTSIDE_URL).then((tex) => {
+const outsideReady = OUTSIDE_URL === 'off' || HOUSE ? Promise.resolve() : new THREE.TextureLoader().loadAsync(OUTSIDE_URL).then((tex) => {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.generateMipmaps = false;
   tex.minFilter = THREE.LinearFilter;
@@ -345,22 +360,24 @@ const outsideReady = OUTSIDE_URL === 'off' ? Promise.resolve() : new THREE.Textu
 
 maskToPortal(spark.material);
 
-const room = new SplatMesh({
+const room = HOUSE ? null : new SplatMesh({
   url: ROOM_URL,
   lod: USE_LOD ? true : undefined,
   onProgress: (e) => {
     if (e.lengthComputable) statusEl.textContent = `Loading the world ${Math.round((e.loaded / e.total) * 100)}%`;
   },
 });
-room.rotation.x = Math.PI;
-room.position.y = FLOOR;
-scanGroup.add(room);
+if (room) {
+  room.rotation.x = Math.PI;
+  room.position.y = FLOOR;
+  scanGroup.add(room);
+}
 // Ilia, Nov 18 19:53: "just cover floor underneath". A plain dark floor just
 // under the scan's floor (and under Jane's feet at y = 0), the size of the
 // scan's floor (x -3.41..1.89, z -6.23..6.75 in the scan), so the 360 picture
 // no longer shows through where the scanned floor is thin. ?underfloor=0
 // takes it away; not on the stage.
-if (!STAGE && !params.get('scan') && params.get('underfloor') !== '0') {
+if (!STAGE && !HOUSE && !params.get('scan') && params.get('underfloor') !== '0') {
   const underFloor = new THREE.Mesh(
     new THREE.PlaneGeometry(5.3, 12.98),
     maskToPortal(new THREE.MeshBasicMaterial({ color: 0x22170c })),
@@ -375,7 +392,7 @@ if (!STAGE && !params.get('scan') && params.get('underfloor') !== '0') {
 // its opacity times 2 (above 1 Spark draws a splat as a fuller disc). Off by
 // default: Ilia, Nov 18, "first option is bad".
 const SOLID = Math.max(0.1, num('solid', 1));
-if (SOLID !== 1) {
+if (room && SOLID !== 1) {
   const solidFx = new dyno.Dyno({
     inTypes: { gsplat: dyno.Gsplat },
     outTypes: { gsplat: dyno.Gsplat },
@@ -406,7 +423,28 @@ const poseList = (name, def) => {
 };
 const JANE_POSES = poseList('poses', ['sing', 'surf', 'heart']);
 const JANE_AFTER = poseList('after', [])[0];
-const splatJane = params.get('jane') === 'off' ? null : createSplatJane({
+// In the house she is there from the start; same calls as the splat Jane's.
+let house = null;
+const houseReady = !HOUSE ? null : createHouse({
+  renderer, camera, rig,
+  onProgress: (k) => { statusEl.textContent = `Loading Jane's house ${Math.round(k * 100)}%`; },
+}).then((h) => {
+  house = h;
+  h.root.traverse((o) => { for (const m of [o.material].flat()) if (m && !m.stencilWrite) maskToPortal(m); });
+  scene.add(h.root);
+  h.root.visible = false;
+  h.jane.onLastPose = () => onJaneLastPose();
+  h.move.onJane = () => window.dispatchEvent(new Event('scene:jane-touched'));
+  window.__house = h;
+});
+const houseJane = {
+  ready: houseReady, firstReady: houseReady,
+  position: () => HOUSE_JANE.clone(),
+  chain: () => house.jane.chain(), hide: () => house.jane.hide(), appear: () => house.jane.appear(),
+  talk: (on, level) => house?.jane.talk(on, level), gesture: (name) => house?.jane.gesture(name),
+  update() {},
+};
+const splatJane = params.get('jane') === 'off' ? null : HOUSE ? houseJane : createSplatJane({
   parent: scanGroup,
   spot: new THREE.Vector3(JANE_SPOT.x, 0, -JANE_SPOT.y),
   faceTo: new THREE.Vector3(ARRIVAL_SCAN.x, 0, -ARRIVAL_SCAN.y),
@@ -444,7 +482,7 @@ const fakeRoom = new THREE.Group();
   box.position.y = 1.3;
   fakeRoom.add(box);
   fakeRoom.visible = false;
-  scene.add(fakeRoom);
+  anchor.add(fakeRoom);
 }
 
 // ---------- $100 bill ----------
@@ -700,6 +738,13 @@ const rayOf = (obj) => {
   return new THREE.Ray(new THREE.Vector3().setFromMatrixPosition(m), new THREE.Vector3(0, 0, -1).transformDirection(m));
 };
 
+// The same for an XR pose, and the inputs whose trigger or pinch is down now.
+const rayFrom = (pose) => {
+  const m = new THREE.Matrix4().fromArray(pose.transform.matrix).premultiply(rig.matrixWorld);
+  return new THREE.Ray(new THREE.Vector3().setFromMatrixPosition(m), new THREE.Vector3(0, 0, -1).transformDirection(m));
+};
+const selectingNow = new Set();
+
 // ---------- quit ----------
 // A way out of the whole experience at the viewer's right (Ilia, Nov 18),
 // 95 degrees round from the way the room faces, so just past the right edge
@@ -772,9 +817,9 @@ if (params.get('preload') !== '0') {
   Promise.allSettled([unlocked, splatJane?.ready]).then(() => video.preload());
 }
 // Back 10 s, pause / play and close, within reach for as long as the video
-// plays: low at the right, 45 degrees round from the middle of the picture
-// (Ilia, Nov 18). ?controls=0.4,0.32,45: how far below and out from the eyes
-// the plate's middle is (metres), and how far round to the right (degrees).
+// plays: low in the middle, each held for half a second (Ilia, Dec 30).
+// ?controls=0.34,0.29,0: how far below and out from the eyes the plate's
+// middle is (metres), and how far round to the right (degrees).
 const CONTROLS_AT = (params.get('controls') || '').split(',').map(parseFloat);
 const videoControls = new VideoControls({
   scene, listener,
@@ -797,6 +842,13 @@ playBall.userData = { pressedAt: -1, base: null, shownAt: 0, hover: 0, rayOn: fa
 playBall.visible = false;
 anchor.add(playBall);
 
+// The world on this side of the video: the house, or the splat room.
+function showWorld(on) {
+  worldRoot.visible = on;
+  spark.visible = on && !HOUSE;
+  if (house) house.root.visible = on;
+}
+
 function startVideo() {
   if (video.playing || !playBall.visible) return;
   video.prime(); // the player fills while the room fades
@@ -811,13 +863,18 @@ function startVideo() {
   pose.quaternion.copy(anchor.quaternion);
   gullVoice.setLevel(0, 0.2);
   setTimeout(() => {
-    worldRoot.visible = spark.visible = false;
+    showWorld(false);
+    if (house) { // seen from the arrival spot, where the buttons will be afterwards
+      house.move.home(rigStart.yaw || 0);
+      pose.position.setFromMatrixPosition(eyesInWorld().matrixWorld);
+    }
     playBall.visible = false;
-    // Low at the right of the picture, which faces the way the room does,
+    // Low under the middle of the picture, which faces the way the room does,
     // measured from between the eyes (the XR camera stands a few centimetres
     // behind them, which turned 45 degrees into 51).
     videoControls.show(renderer.xr.isPresenting ? eyesInWorld() : camera, renderer.xr.isPresenting,
       new THREE.Vector3(0, 0, -1).applyQuaternion(pose.quaternion));
+    house?.move.stop();
     window.dispatchEvent(new Event('scene:video-start'));
     video.play(pose, rig).catch((err) => {
       console.warn('Video failed:', err);
@@ -828,7 +885,7 @@ function startVideo() {
 }
 video.onEnded = () => {
   videoControls.hide();
-  worldRoot.visible = spark.visible = true;
+  showWorld(true);
   if (!state.running) return; // the session ended under it: nobody to greet
   playSong(betweenSong);
   showPlayBall(sceneApi.autoPlayBall);
@@ -1053,6 +1110,7 @@ function eyesInWorld() {
   return o;
 }
 
+const rigStart = new THREE.Vector3(); // where the player's space stands when the flight begins
 function startSequence() {
   // The headset hasn't drawn a frame of this session yet: no pose to go by.
   if (renderer.xr.isPresenting && !renderer.xr.getCamera().cameras.length) {
@@ -1062,11 +1120,26 @@ function startSequence() {
   // Anchor everything to the current head pose, yaw only: the portal is
   // always PORTAL_DIST straight ahead.
   rig.position.set(0, 0, 0);
+  rig.rotation.set(0, 0, 0);
   rig.updateMatrixWorld(true);
   const head = headInRig(new THREE.Matrix4()); // the rig is at the origin: this is the world pose
   const headPos = new THREE.Vector3().setFromMatrixPosition(head);
   const fwd = new THREE.Vector3(0, 0, -1).transformDirection(head);
-  const yaw = Math.atan2(-fwd.x, -fwd.z);
+  let yaw = Math.atan2(-fwd.x, -fwd.z);
+  rigStart.set(0, 0, 0);
+  if (HOUSE) {
+    // The house's shading is worked out for where it stands, so it never
+    // moves: the player is put on its deck instead, looking in at Jane.
+    const headYaw = yaw;
+    yaw = Math.atan2(HOUSE_START.x - HOUSE_JANE.x, HOUSE_START.z - HOUSE_JANE.z);
+    const start = new THREE.Vector3(HOUSE_START.x + Math.sin(yaw) * FLY_DIST, 0, HOUSE_START.z + Math.cos(yaw) * FLY_DIST);
+    rig.rotation.y = yaw - headYaw;
+    rigStart.yaw = rig.rotation.y;
+    rigStart.set(headPos.x, 0, headPos.z).applyQuaternion(rig.quaternion).negate().add(start);
+    rig.position.copy(rigStart);
+    rig.updateMatrixWorld(true);
+    headPos.set(start.x, headPos.y, start.z);
+  }
   anchor.position.set(headPos.x, 0, headPos.z);
   anchor.rotation.set(0, yaw, 0);
   worldRoot.position.copy(anchor.position);
@@ -1128,7 +1201,7 @@ function startSequence() {
   bill.visible = false;
   gull.visible = false;
   video.stop();
-  worldRoot.visible = spark.visible = true;
+  showWorld(true);
   playBall.visible = false;
   playBall.userData.pressedAt = -1;
   portal.scale.setScalar(0.0001);
@@ -1136,6 +1209,58 @@ function startSequence() {
   // Jane is in the room already, in her first pose, seen through the portal.
   splatJane?.appear(0, false, false);
   startMusic();
+  if (opening) { endOpening(); if (state.fixedT === undefined) beginOpening(); }
+}
+
+// The opening for the house (opening/): it reads the room, opens the spiral
+// portal on a wall or in the air, and the gull and the bill play their part. It
+// works in a space of its own, as the headset measures the room. Once it knows
+// where the portal is, that space and the player are put where the flight
+// through it ends at START, facing Jane; the house never moves. ?opening=old
+// brings back the short one before it.
+const op = { on: false, q: new THREE.Quaternion(), p: new THREE.Vector3() };
+const opening = !HOUSE || params.get('opening') === 'old' ? null : createOpening({
+  renderer, scene, camera, listener, options: { wall: params.get('wall') !== '0' },
+  onPortal({ entry }) {
+    const end = new THREE.Vector3(0, 0, -opening.beyond).applyQuaternion(entry.quaternion).add(entry.position).setY(0);
+    op.q.copy(anchor.quaternion).multiply(entry.quaternion.clone().invert());
+    op.p.set(HOUSE_START.x, 0, HOUSE_START.z).sub(end.applyQuaternion(op.q));
+    followOpening();
+  },
+  onBill: () => window.dispatchEvent(new Event('scene:bill-falls')),
+  onEnter() { state.inside = true; setWorldMasked(false); },
+  onDone() {
+    op.on = false;
+    followOpening();
+    // From here on it is as if the old sequence had just arrived.
+    state.start = clock.now - T_ARRIVE - 0.01;
+    state.insideAt = 0;
+    state.arrived = true;
+    window.dispatchEvent(new Event('scene:arrived'));
+  },
+});
+if (opening) {
+  opening.parts.quiet.group.add(fakeRoom);
+  fakeRoom.position.set(0, 0, opening.parts.quiet.half - opening.parts.quiet.wall);
+  fakeRoom.children[0].renderOrder = -99.5; // after the hole's mask, before the depth round it (opening/portal.js), which would hide it
+}
+function followOpening() {
+  opening.root.position.copy(op.p); opening.root.quaternion.copy(op.q);
+  rig.position.copy(opening.rig.position).applyQuaternion(op.q).add(op.p); rig.quaternion.copy(op.q);
+  opening.root.updateMatrixWorld(true); rig.updateMatrixWorld(true);
+}
+function beginOpening() {
+  op.on = true;
+  op.q.copy(rig.quaternion); op.p.copy(rig.position);
+  opening.rig.position.set(0, 0, 0);
+  opening.start();
+  followOpening();
+  portal.visible = portalMask.visible = ring.visible = false;
+}
+function endOpening() {
+  if (!op.on) return;
+  op.on = false;
+  opening.stop();
 }
 
 const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), camLocal = new THREE.Vector3(), camWorld = new THREE.Vector3();
@@ -1143,12 +1268,24 @@ const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), camLocal = new THREE.V
 function update(t, dt) {
   ringMaterial.uniforms.time.value = t;
   if (!state.running) return;
+  if (op.on && state.fixedT !== undefined) { endOpening(); portal.visible = portalMask.visible = ring.visible = true; } // a test's frozen time
+  if (op.on) {
+    const inXr = renderer.xr.isPresenting;
+    opening.update({ time: t, dt, frame: inXr ? clock.frame : null, ref: inXr ? renderer.xr.getReferenceSpace() : null, session: inXr ? renderer.xr.getSession() : null });
+    if (op.on) followOpening();
+    fakeRoom.visible = !state.inside && !(inXr && opening.passthrough);
+    hands.visible = state.inside || (inXr && !opening.passthrough);
+    return;
+  }
   const T = state.fixedT ?? (t - state.start);
 
   // Flight: move the player rig along the anchor's forward direction.
   const fly = flightDistance(T);
-  rig.position.set(0, 0, -fly).applyQuaternion(anchor.quaternion);
-  rig.updateMatrixWorld(true);
+  // (Once there, the player may walk and teleport: hands off.)
+  if (!state.arrived) {
+    rig.position.set(0, 0, -fly).applyQuaternion(anchor.quaternion).add(rigStart);
+    rig.updateMatrixWorld(true);
+  }
   if (!state.arrived && T >= T_ARRIVE) {
     state.arrived = true;
     window.dispatchEvent(new Event('scene:arrived'));
@@ -1182,11 +1319,12 @@ function update(t, dt) {
   } else {
     ringMaterial.uniforms.opacity.value = 1;
   }
-  fakeRoom.visible = !renderer.xr.isPresenting && !state.inside;
+  fakeRoom.visible = (!renderer.xr.isPresenting || xrMode === 'immersive-vr') && !state.inside;
   hands.visible = state.inside;
 
   // Bill: flutters down from the ceiling until the gull catches it.
   if (T >= T_BILL && T < T_GRAB) {
+    if (!bill.visible) window.dispatchEvent(new Event('scene:bill-falls'));
     bill.visible = true;
     billPose(T - T_BILL, bill);
   }
@@ -1315,6 +1453,8 @@ function update(t, dt) {
 const BUTTON_GAP = 0.19; // after a race: each this far to one side of the spot
 const buttonSpot = (offset = 0) => {
   const flat = !renderer.xr.isPresenting;
+  // (In the house a little lower, so her words stay readable above them.) letters lower
+  if (HOUSE) return new THREE.Vector3(offset, state.eye - (flat ? 0.36 : 0.38), -FLY_DIST - (flat ? 0.85 : 0.56));
   return new THREE.Vector3(offset, state.eye - (flat ? 0.12 : 0.2), -FLY_DIST - (flat ? 0.8 : 0.62));
 };
 const buttonEyes = () => new THREE.Vector3(0, state.eye, -FLY_DIST);
@@ -1402,6 +1542,9 @@ function enterRace() {
   const r = raceBox.api;
   if (!r || raceBox.on) return false;
   raceBox.on = true;
+  house?.move.stop();
+  if (renderer.xr.isPresenting) renderer.xr.setFoveation(RACE_FFR);
+  house?.move.home(rigStart.yaw || 0);
   stopMusic(true);
   gullVoice.setLevel(0, 0.2);
   playBall.visible = false;
@@ -1420,6 +1563,7 @@ function enterRace() {
 function leaveRace(result, quiet = false) {
   if (!raceBox.on) return;
   raceBox.on = false;
+  renderer.xr.setFoveation(FFR);
   raceBox.api.stop();
   if (quiet) return;
   playSong(betweenSong);
@@ -1442,6 +1586,8 @@ const sceneApi = {
   // Jane's splat stands here (world position of her feet); the conversation
   // puts its caption above her instead of building the stand-in figure.
   janeSpot: splatJane ? () => splatJane.position() : null,
+  // Her body, when she is the one in the house: talk(on, level), gesture(name).
+  janeBody: HOUSE ? houseJane : null,
   // The buttons' spot in world space (Ilia, Nov 18: the play button's first
   // spot; the toy jetski appears there too, and after a race the two stand
   // still side by side). offset: metres to the right of it (negative: left),
@@ -1460,13 +1606,83 @@ const sceneApi = {
 window.sceneApi = sceneApi;
 const jane = createJane(sceneApi);
 
+// ---------- speed in the headset ----------
+// The one-pass shaders differ from the flat preview's: they are compiled while
+// the start card is up, not on the first frame in the headset.
+let warmed = false;
+function warmHeadset(what, cam = camera) {
+  if (warmed || !loaded || !renderer.xr.multiview || !xrOk) return;
+  warmed = true;
+  const gl = renderer.getContext();
+  if (!gl.getExtension('OVR_multiview2')) return;
+  renderer.xr.multiviewWarm = true;
+  try { renderer.compile(what, cam); } catch (err) { console.warn('warm-up:', err); }
+  renderer.xr.multiviewWarm = false;
+}
+// ---------- speed log (test links only) ----------
+// On this PC's test server the headset reports its frame rate every 10 s.
+const TEST_LINK = /trycloudflare|localhost|127\.0\.0\.1/.test(location.host);
+const note = (s) => { if (TEST_LINK) fetch('probe?' + encodeURIComponent(s)).catch(() => {}); };
+const SHOW_FPS = params.has('fps') ? params.get('fps') !== '0' : TEST_LINK;
+const fpsShow = { n: 0, t0: performance.now(), g: null, tex: null };
+if (SHOW_FPS && !DEBUG) {
+  // Only outlined digits above the line of sight: no plate behind them.
+  const cv = document.createElement('canvas'); cv.width = 320; cv.height = 96;
+  fpsShow.g = cv.getContext('2d'); fpsShow.tex = new THREE.CanvasTexture(cv); fpsShow.tex.colorSpace = THREE.SRGBColorSpace;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.06), new THREE.MeshBasicMaterial({ map: fpsShow.tex, transparent: true, depthTest: false, depthWrite: false, alphaTest: 0.05, toneMapped: false }));
+  m.position.set(0, 0.47, -1); m.lookAt(0, 0, 0); m.renderOrder = 21; camera.add(m);
+}
+function showFps() {
+  if (!fpsShow.g) return;
+  const now = performance.now(); fpsShow.n++;
+  if (now - fpsShow.t0 < 500) return;
+  const g = fpsShow.g, text = `${Math.round(fpsShow.n * 1000 / (now - fpsShow.t0))} fps`;
+  g.clearRect(0, 0, 320, 96); g.font = '700 64px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+  g.lineWidth = 12; g.strokeStyle = '#101814'; g.strokeText(text, 160, 50); g.fillStyle = '#f2c45a'; g.fillText(text, 160, 50);
+  fpsShow.tex.needsUpdate = true; fpsShow.n = 0; fpsShow.t0 = now;
+}
+const slog = { n: 0, t0: performance.now(), last: performance.now(), worst: 0, cpu: 0, from: 0 };
+function speedLog() {
+  if (!TEST_LINK || !renderer.xr.isPresenting) return;
+  const now = performance.now();
+  slog.worst = Math.max(slog.worst, now - slog.last); slog.last = now; slog.n++; slog.cpu += now - slog.from;
+  if (now - slog.t0 < 10000) return;
+  const where = raceBox.on ? 'race' : video.playing ? 'video' : state.inside ? 'house' : op.on ? 'opening ' + opening.phase : 'opening', i = renderer.info.render;
+  note(`site ${where} ${(slog.n * 1000 / (now - slog.t0)).toFixed(1)} fps, longest frame ${slog.worst.toFixed(0)} ms, scripts ${(slog.cpu / slog.n).toFixed(1)} ms, draws ${i.calls} tris ${i.triangles} scale ${FB} rim ${renderer.xr.getFoveation()} rate ${renderer.xr.getSession()?.frameRate} ${renderer.xr.useMultiview(renderer.getRenderTarget()) ? 'one pass' : 'two passes'}`);
+  Object.assign(slog, { n: 0, t0: now, worst: 0, cpu: 0 });
+}
+if (TEST_LINK) for (const k of ['error', 'unhandledrejection']) addEventListener(k, (e) => note('site ERROR ' + (e.message || e.reason?.stack || e.reason)));
+
 // ---------- startup ----------
 
+// Is there a button where this ray goes? Then the trigger is the button's, not
+// a teleport.
+const jetskiWorld = new THREE.Vector3();
+function buttonAt(ray) {
+  if (playBall.visible && ray.distanceSqToPoint(playBall.getWorldPosition(ballWorld)) < 0.24 * 0.24) return true;
+  const ski = window.__jane?.jetskiBtn;
+  if (ski?.visible && ray.distanceSqToPoint(ski.getWorldPosition(jetskiWorld)) < 0.24 * 0.24) return true;
+  return quitButton.visible && quitButton.hitRay(ray).near;
+}
+
 let loaded = false;
-renderer.setAnimationLoop((time, frame) => {
+// The headset's clock may count from another moment than the page's and even
+// be below zero (Quest Browser 158). The buttons take times below zero for
+// 'not yet', so the jetski stayed invisible and the play button came back in
+// its place after the video. Its steps are kept, its start is the page's.
+let clockShift = null, lastTime = 0;
+function pageTime(time) {
+  const now = performance.now();
+  if (clockShift === null || Math.abs(time + clockShift - now) > 1000 || time < lastTime) clockShift = now - time;
+  lastTime = time;
+  return time + clockShift;
+}
+renderer.setAnimationLoop((rawTime, frame) => {
+  slog.from = performance.now();
+  const time = pageTime(rawTime);
   // The race draws its own world while it runs. If it breaks, back to the room.
   if (raceBox.on) {
-    try { raceBox.api.frame(time, frame); return; } catch (err) {
+    try { raceBox.api.frame(time, frame); speedLog(); return; } catch (err) {
       console.error('The jetski race stopped:', err);
       leaveRace(null);
     }
@@ -1475,13 +1691,18 @@ renderer.setAnimationLoop((time, frame) => {
   // the headset), so motion steps evenly from frame to frame.
   const t = time / 1000;
   clock.now = t;
-  const dt = Math.min(0.1, t - clock.last); clock.last = t;
+  const dt = Math.min(0.1, Math.max(0, t - clock.last)); clock.last = t;
   if (!renderer.xr.isPresenting && state.running) {
     // Gentle head sway in the flat preview so depth reads.
     camera.position.set(Math.sin(t * 0.5) * 0.04, 1.6, 0);
   }
+  clock.frame = frame;
   update(t, dt);
   splatJane?.update(t);
+  if (house && house.root.visible) {
+    house.update(dt, renderer.xr.isPresenting ? camWorld.setFromMatrixPosition(renderer.xr.getCamera().matrixWorld) : null);
+    if (renderer.xr.isPresenting && state.arrived && !video.playing) house.move.tick(dt, buttonAt); else house.move.stop();
+  }
   updateMusic(dt);
   const inXr = renderer.xr.isPresenting, head = inXr ? renderer.xr.getCamera() : camera;
   video.update(head);
@@ -1491,7 +1712,12 @@ renderer.setAnimationLoop((time, frame) => {
   // button (the ray is drawn while it is on one); fingertips and controllers
   // touch them.
   quitButton.show(inXr && state.running && QUIT_ANGLE !== null);
-  const rayHits = [];
+  const rayHits = [], heldOn = [];
+  // Triggers and pinches that are down, on any kind of input the headset has.
+  if (videoControls.visible && inXr && frame) for (const src of selectingNow) {
+    const pose = frame.getPose(src.targetRaySpace, renderer.xr.getReferenceSpace());
+    if (pose) heldOn.push(videoControls.hitRay(rayFrom(pose)).index);
+  }
   let quitPressed = false;
   quitPointers.length = 0;
   quitPointers.push(...fingertips);
@@ -1525,7 +1751,7 @@ renderer.setAnimationLoop((time, frame) => {
   }
   if (videoControls.visible) {
     videoControls.update(t, dt, {
-      fingertips, rayHits,
+      fingertips, rayHits, held: heldOn,
       paused: video.paused, time: video.currentTime, duration: video.duration, label: video.label,
     });
   }
@@ -1541,14 +1767,17 @@ renderer.setAnimationLoop((time, frame) => {
     }
   }
   renderer.render(scene, camera);
+  speedLog();
+  showFps();
 });
 
 // Jane's first pose is in before the start (she's in the room from the
 // first moment); her other poses keep loading in the background.
 const sceneReady = Promise.all([
-  room.initialized.catch((err) => { throw new Error(`world: ${err.message || err}`); }),
+  room ? room.initialized.catch((err) => { throw new Error(`world: ${err.message || err}`); }) : houseReady.catch((err) => { throw new Error(`house: ${err.message || err}`); }),
   gullReady.catch((err) => { throw new Error(`seagull: ${err.message || err}`); }),
   billReady.catch((err) => { throw new Error(`bill: ${err.message || err}`); }),
+  opening?.ready,
   splatJane?.firstReady,
   outsideReady,
 ]);
@@ -1570,9 +1799,16 @@ allReady.then(() => {
 // musical experience and button enter VR"). Where the browser can start an
 // immersive session it is Enter VR (the experience opens in mixed reality);
 // anywhere else it plays the preview on this screen.
-let xrOk = false;
+let xrOk = false, xrMode = 'immersive-ar';
 async function checkXr() {
-  xrOk = !!(navigator.xr && await navigator.xr.isSessionSupported('immersive-ar').catch(() => false));
+  xrMode = 'immersive-ar';
+  xrOk = !!(navigator.xr && await navigator.xr.isSessionSupported(xrMode).catch(() => false));
+  if (!xrOk && navigator.xr) {
+    // Vision Pro: no mixed reality in its browser, but VR. The opening plays in a plain room there.
+    xrMode = 'immersive-vr';
+    xrOk = await navigator.xr.isSessionSupported(xrMode).catch(() => false);
+  }
+  warmHeadset(scene);
   const button = $('enterXr');
   button.textContent = xrOk ? 'Enter VR' : 'Preview on this screen';
   button.disabled = !loaded;
@@ -1584,27 +1820,31 @@ async function enterXr() {
   jane.prepareMic(); // ask for the mic now, not inside the headset
   unlockMusic();
   try {
-    const session = await navigator.xr.requestSession('immersive-ar', {
+    const session = await navigator.xr.requestSession(xrMode, {
       requiredFeatures: ['local-floor'],
-      optionalFeatures: ['hand-tracking', 'layers'],
+      optionalFeatures: [...new Set(['hand-tracking', 'layers', ...(opening ? OPENING_FEATURES : [])])].filter((name) => name !== 'local-floor'),
     });
     renderer.setClearColor(0x000000, 0);
     video.unlock();
     listener.context.resume();
     await renderer.xr.setSession(session);
+    renderer.xr.setFoveation(FFR);
+    // A rate it can keep looks smoother than a higher one it misses.
+    const rate = num('hz', 72);
+    if (HOUSE && session.supportedFrameRates && Array.from(session.supportedFrameRates).includes(rate)) session.updateTargetFrameRate(rate).catch(() => {});
     $('ui').hidden = true;
     // Pinch (select) with either hand replays once the sequence has finished.
     // Pinch while pointing at the ball also plays.
+    selectingNow.clear();
+    session.addEventListener('selectstart', (e) => selectingNow.add(e.inputSource));
+    session.addEventListener('selectend', (e) => selectingNow.delete(e.inputSource));
     session.addEventListener('select', (e) => {
       if (raceBox.on) return; // the race has its own controls
       const ref = renderer.xr.getReferenceSpace();
       const pose = e.frame.getPose(e.inputSource.targetRaySpace, ref);
       if (!pose) return;
-      const m = new THREE.Matrix4().fromArray(pose.transform.matrix).premultiply(rig.matrixWorld);
-      const ray = new THREE.Ray(new THREE.Vector3().setFromMatrixPosition(m),
-        new THREE.Vector3(0, 0, -1).transformDirection(m));
-      // Trigger or pinch while pointing at a video button presses it.
-      if (videoControls.visible) { videoControls.pressRay(ray); return; }
+      const ray = rayFrom(pose);
+      if (videoControls.visible) return; // the video's buttons are held (videoControls.update)
       if (!playBall.visible) return;
       playBall.getWorldPosition(ballWorld);
       if (ray.distanceSqToPoint(ballWorld) < 0.2 * 0.2) startVideo();
@@ -1613,7 +1853,10 @@ async function enterXr() {
     // card is back. 'scene:session-end' tells Jane.
     session.addEventListener('end', () => {
       state.running = false;
+      endOpening();
       rig.position.set(0, 0, 0);
+      rig.rotation.set(0, 0, 0);
+      house?.move.stop();
       leaveRace(null, true);
       video.stop();
       videoControls.hide();
@@ -1654,7 +1897,7 @@ renderer.domElement.addEventListener('click', (e) => {
   if (playBall.visible && rc.intersectObjects(playButton.hits, false).length) startVideo();
 });
 window.__startVideo = startVideo;
-window.__debug = { state, room, playBall, playButton, video, worldRoot, gull, bill, splatJane, music, songs, spark, videoControls, gullVoice, raceBox, enterRace, leaveRace, hands, quitButton, times: { T_PORTAL, T_GLIDE, T_ARRIVE } };
+window.__debug = { opening, op, state, room, playBall, playButton, video, worldRoot, gull, bill, splatJane, music, songs, spark, videoControls, gullVoice, raceBox, enterRace, leaveRace, hands, quitButton, times: { T_PORTAL, T_GLIDE, T_ARRIVE } };
 
 // Test hook: freeze the sequence at a given time (seconds).
 window.__setSequenceTime = (T) => { state.fixedT = T; };

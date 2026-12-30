@@ -80,15 +80,20 @@ export const TOOL_SPECS = [
 
 // Offline Jane (no agent configured, or no connection): the same beats as
 // fixed lines spoken with the browser's voice.
+// Her words are the lines of "Jane's first recording session", so every one
+// of them has a voice file (jane/voice/lines.json) and Jane's own recordings
+// can replace the stand-in voice file by file.
 export const SCRIPTED = {
   welcome: [
-    { text: "Greetings, magical being! You made it! Welcome to my world. I'm Jane, but you can call me Crispy J.", gesture: 'wave', mood: 'excited' },
-    { text: 'Take one big breath with me. In… and out. Oh yeah, now we are getting crispy.', gesture: 'meditate', mood: 'calm' },
-    { text: "I made a little music video for you. It's called a hundred thousand dollars. Touch the golden ball whenever you're ready, and enjoy the flow.", gesture: 'point', mood: 'happy' },
+    { text: 'Greetings, magical being! You made it! Welcome to my world.', gesture: 'wave', mood: 'excited' },
+    { text: 'I’m Jane, but you can call me Crispy J.', gesture: 'heart', mood: 'happy' },
+    { text: 'Take one big breath with me. In… and out. Oh yeah, now we’re getting crispy.', gesture: 'meditate', mood: 'calm' },
+    { text: 'I made a little music video for you. It’s called a hundred thousand dollars.', gesture: 'sing', mood: 'happy' },
+    { text: 'Touch the golden ball whenever you’re ready, and enjoy the flow.', gesture: 'point', mood: 'happy' },
   ],
   after: [
-    { text: 'Woo! Welcome back! Did you feel those good vibes? Abundance comes with ease, my friend.', gesture: 'dance', mood: 'laughing' },
-    { text: "Now let's go outside. The ocean is calling, and the seagulls keep dropping money on the water.", gesture: 'heart', mood: 'excited' },
+    { text: 'Woo! Welcome back! Did you feel those good vibes?', gesture: 'dance', mood: 'laughing' },
+    { text: 'Now let’s go outside. The ocean is calling, and the seagulls keep dropping money on the water.', gesture: 'heart', mood: 'excited' },
     { text: 'Touch the little jetski floating in front of you to hop on and race me around the island. See you on the water!', gesture: 'point', mood: 'happy' },
   ],
 };
@@ -97,18 +102,32 @@ export const SCRIPTED = {
 export function backLines(r) {
   if (!r || !r.finished) {
     return [
-      { text: 'Back already? No worries, the ocean is not going anywhere.', gesture: 'shrug', mood: 'happy' },
-      { text: 'Touch the little jetski whenever you want another ride.', gesture: 'point', mood: 'happy' },
+      { text: 'Hey, are you still with me?', gesture: 'wave', mood: 'happy' },
+      { text: 'Touch the little jetski if you want one more lap, just for the vibes.', gesture: 'point', mood: 'happy' },
     ];
   }
-  const cash = dollars(r.money);
-  const first = r.money >= 100000
-    ? { text: `A hundred thousand dollars! ${cash}, and it happened with ease. You are officially crispy!`, gesture: 'dance', mood: 'laughing' }
-    : r.won
-      ? { text: `Woo! You beat me on my own island, and you caught ${cash} on the way. So crispy!`, gesture: 'dance', mood: 'laughing' }
-      : { text: `That was so fun! You caught ${cash} out there. The seagulls like you.`, gesture: 'heart', mood: 'excited' };
-  const second = r.money >= 100000
-    ? { text: 'Touch the little jetski if you want one more lap, just for the vibes.', gesture: 'point', mood: 'happy' }
-    : { text: 'The full hundred thousand is still out there. Touch the little jetski to go again.', gesture: 'point', mood: 'happy' };
-  return [first, second];
+  const first = r.money >= 100000 ? 'A hundred thousand dollars! It happened with ease. You’re officially crispy!'
+    : r.won ? 'Woo! You beat me on my own island! So crispy!' : 'That was so fun! The seagulls like you.';
+  return [
+    { text: first, gesture: 'dance', mood: 'laughing' },
+    { text: 'Touch the little jetski if you want one more lap, just for the vibes.', gesture: 'point', mood: 'happy' },
+  ];
 }
+
+// When the guest is quiet for a while.
+export const WAITING = [
+  { text: 'What would you write in your letter to the universe?', gesture: 'point' },
+  { text: 'Breathe. Yeah baby, you’re breathing. That’s the first gift, and you never had to earn it.', gesture: 'meditate' },
+  { text: 'Let the thoughts in, let them out. What do I actually want? Not more. Just enough to keep spreading crispy.', gesture: 'meditate' },
+  { text: 'Dear universe, thank you for the ocean. The sand, the wind, the seagulls. I already have so much.', gesture: 'heart' },
+  { text: 'The richest thing I own is this sunset. And it’s free every day.', gesture: 'sing' },
+  { text: 'Ask. Trust. Let it flow. That’s the whole secret.', gesture: 'shaka' },
+  { text: 'Hey, are you still with me?', gesture: 'wave' },
+];
+// When the guest points at her and pulls the trigger, or pinches.
+export const TOUCHED = [
+  { text: 'Woo!', gesture: 'dance' }, { text: 'Aww, thank you.', gesture: 'heart' }, { text: 'That’s so crispy!', gesture: 'shaka' },
+  { text: 'Oh yeah!', gesture: 'dance' }, { text: 'Yes yes yes!', gesture: 'dance' }, { text: 'Thank you for being born. Come back anytime, magical being.', gesture: 'heart' },
+];
+export const VIDEO_START = 'Enjoy! I’ll see you on the other side.';
+export const CATCH = 'Catch it! Catch it!';
