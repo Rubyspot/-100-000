@@ -817,8 +817,8 @@ if (params.get('preload') !== '0') {
   Promise.allSettled([unlocked, splatJane?.ready]).then(() => video.preload());
 }
 // Back 10 s, pause / play and close, within reach for as long as the video
-// plays: low in the middle, each held for half a second (Ilia, Dec 30).
-// ?controls=0.34,0.29,0: how far below and out from the eyes the plate's
+// plays: floating in the middle, pressed at a touch (Ilia, Dec 30).
+// ?controls=0.28,0.42,0: how far below and out from the eyes the plate's
 // middle is (metres), and how far round to the right (degrees).
 const CONTROLS_AT = (params.get('controls') || '').split(',').map(parseFloat);
 const videoControls = new VideoControls({

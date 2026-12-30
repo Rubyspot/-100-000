@@ -8,7 +8,11 @@
 //   hands.visible = false;                      // e.g. in passthrough, where the real hands show
 //   hands.offset.right.set(x, y, z);            // moves a drawn hand (parent space), e.g. onto a grip it holds
 //
-// Without hand tracking (controllers, or a flat screen) nothing is drawn.
+// Without hand tracking (controllers, or a flat screen) nothing is drawn, nor is
+// a hand the headset doesn't see (Ilia, Dec 30): no joints, joints it says are
+// guessed, or a hand that stopped dead. A real one is never perfectly still, so
+// when the distances between its joints haven't changed at all for a moment, it
+// is the last pose from before it was lost.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
@@ -17,6 +21,9 @@ export const JOINTS = ['wrist', 'thumb-metacarpal', 'thumb-phalanx-proximal', 't
   'middle-finger-metacarpal', 'middle-finger-phalanx-proximal', 'middle-finger-phalanx-intermediate', 'middle-finger-phalanx-distal', 'middle-finger-tip',
   'ring-finger-metacarpal', 'ring-finger-phalanx-proximal', 'ring-finger-phalanx-intermediate', 'ring-finger-phalanx-distal', 'ring-finger-tip',
   'pinky-finger-metacarpal', 'pinky-finger-phalanx-proximal', 'pinky-finger-phalanx-intermediate', 'pinky-finger-phalanx-distal', 'pinky-finger-tip'];
+const SPANS = ['thumb-tip', 'index-finger-tip', 'middle-finger-tip', 'ring-finger-tip', 'pinky-finger-tip'].map((n) => JOINTS.indexOf(n));
+const STILL = 250;   // ms without any change: lost
+const SAME = 2e-6;   // metres: less than this is no change
 const TIP = JOINTS.indexOf('index-finger-tip');
 
 export const SKIN = 0xd29f82;
@@ -39,6 +46,21 @@ export function createHands({ parent, color = SKIN, path = new URL('./vendor/han
 
   const tips = [];
   const tip = new THREE.Vector3();
+  const at = JOINTS.map(() => new THREE.Vector3());
+  const live = { left: { spans: SPANS.map(() => 0), movedAt: 0 }, right: { spans: SPANS.map(() => 0), movedAt: 0 } };
+  // Does this hand (its joints in `at`) still move? Its shape is compared, not
+  // its place, which may follow the head while the hand is lost.
+  function moving(side, now) {
+    const l = live[side];
+    if (!l) return true;
+    let changed = false;
+    SPANS.forEach((j, k) => {
+      const d = at[j].distanceTo(at[0]) + at[j].distanceTo(at[SPANS[(k + 1) % SPANS.length]]);
+      if (Math.abs(d - l.spans[k]) > SAME) { l.spans[k] = d; changed = true; }
+    });
+    if (changed) l.movedAt = now;
+    return now - l.movedAt < STILL;
+  }
   const seen = { left: false, right: false };
   // Where each hand is drawn, relative to where it is tracked (zero unless
   // set). The fingertips returned stay the tracked ones.
@@ -59,13 +81,14 @@ export function createHands({ parent, color = SKIN, path = new URL('./vendor/han
         for (let j = 0; j < JOINTS.length && tracked; j++) {
           const space = source.hand.get(JOINTS[j]);
           const pose = space && frame.getJointPose(space, referenceSpace);
-          if (!pose) { tracked = false; break; }
+          if (!pose || pose.emulatedPosition) { tracked = false; break; }
           const p = pose.transform.position, o = pose.transform.orientation;
+          at[j].set(p.x, p.y, p.z);
           const bone = hand && hand.bones[j];
           if (bone) { bone.position.set(p.x, p.y, p.z); bone.quaternion.set(o.x, o.y, o.z, o.w); }
           if (j === TIP) tip.set(p.x, p.y, p.z);
         }
-        if (!tracked) continue;
+        if (!tracked || !moving(source.handedness, performance.now())) continue;
         tips.push(tip.clone().applyMatrix4(group.matrixWorld));
         seen[source.handedness] = true;
       }
