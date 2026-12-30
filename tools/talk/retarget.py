@@ -46,7 +46,8 @@ for cn,who,t0,dur in CL:
     dl('pelvis',g('Hips')); dl('spine_01',slerp(g('Hips'),g('Spine'),.5)); dl('spine_02',g('Spine')); dl('spine_03',g('Spine1')); dl('spine_04',g('Spine2')); dl('spine_05',g('Spine3')); dl('neck_01',g('Neck')); dl('neck_02',g('Neck1')); dl('head',g('Head'))
     for sd,L in(('l','Left'),('r','Right')):
         X=lambda b:f'{b}_{sd}'
-        dl(X('clavicle'),slerp(g('Spine3'),g(L+'Shoulder'),1.))
+        # her own collar bones keep their width: only a third of the speaker's shoulder lift and swing is taken over (all of it squeezed her shoulders together)
+        dl(X('clavicle'),slerp(g('Spine3'),g(L+'Shoulder'),.3))
         al(X('upperarm'),X('lowerarm'),g(L+'Arm'),r(L+'ForeArm')-r(L+'Arm')); al(X('lowerarm'),X('hand'),g(L+'ForeArm'),r(L+'Hand')-r(L+'ForeArm'))
         ac=lambda q1,q2:q1-q2
         hs=fr(r(L+'HandMiddle1')-r(L+'Hand'),r(L+'HandIndex1')-r(L+'HandPinky1')); ht=fr(hp(X('middle_01'))-hp(X('hand')),hp(X('index_01'))-hp(X('pinky_01'))); W=hs@ht.T
@@ -84,7 +85,11 @@ for cn,who,t0,dur in CL:
         lh=loc['hand_'+sd]; bl=H['lowerarm_'+sd][:3,:3].T@H['hand_'+sd][:3,:3]; dq=m2q(lh@bl.T); dq=np.where(dq[:,3:]<0,-dq,dq); ang=2*np.arctan2(dq[:,0],dq[:,3])
         for b,w in(('lowerarm_twist_01_',.7),('lowerarm_twist_02_',.35)):
             if b+sd in H: c,s_=np.cos(ang*w),np.sin(ang*w); o=np.zeros(T); i1=np.ones(T); loc[b+sd]=np.stack([i1,o,o,o,c,-s_,o,s_,c],-1).reshape(T,3,3)@(H['lowerarm_'+sd][:3,:3].T@H[b+sd][:3,:3])
-        print(cn,sd,'wrist twist deg',np.degrees([ang.min(),ang.max()]).round(),end=' ')
+        # the skin at the shoulder stays with the chest while the arm turns, in the shares MetaHuman's own rig uses
+        lh=loc['upperarm_'+sd]; bl=H['clavicle_'+sd][:3,:3].T@H['upperarm_'+sd][:3,:3]; dq=m2q(bl.T@lh); dq=np.where(dq[:,3:]<0,-dq,dq); an=2*np.arctan2(dq[:,0],dq[:,3]); an=(an+np.pi)%(2*np.pi)-np.pi
+        for b,w in(('upperarm_twist_01_',-.8),('upperarm_twist_02_',-.2)):
+            c,s_=np.cos(an*w),np.sin(an*w); o=np.zeros(T); i1=np.ones(T); loc[b+sd]=(H['upperarm_'+sd][:3,:3].T@H[b+sd][:3,:3])@np.stack([i1,o,o,o,c,-s_,o,s_,c],-1).reshape(T,3,3)
+        print(cn,sd,'arm twist',np.degrees([an.min(),an.max()]).round(),'wrist twist deg',np.degrees([ang.min(),ang.max()]).round(),end=' ')
     # back to the model's own axes: only the pelvis (its parent is the root) changes
     root=B['root'][:3,:3]; loc['pelvis']=root.T@F.T@A['pelvis']; rp=(root.T@((pel@F)-B['root'][:3,3]).T).T
     qs={k_:m2q(v) for k_,v in loc.items()}

@@ -33,21 +33,20 @@ const CARVE = 0.18;                       // drag per unit of cornering force
 export const BOOST = 0.55;                // extra thrust while boosting
 
 // The hull seen from above (3.2 m long, 1.2 m wide, bow at z = -1.67, stern
-// at 1.49) lies inside three circles along its length. Craft bump into each
-// other with these, so hulls never overlap, nose to tail or side by side.
-const HULL_Z = [-0.9, -0.02, 0.86];
-const HULL_R = 0.85;
+// at 1.49) as circles along its length, the same ones world.js uses. Craft
+// bump into each other with these: they touch where the hulls are drawn.
+const HULL = [[-1.25, 0.42], [-0.6, 0.58], [0.1, 0.62], [0.85, 0.62]];
 
 // Pushes two craft apart where their hulls touch and takes the closing speed
 // out of them. Returns that speed (0 if they don't touch or are parting).
 export function bumpCrafts(a, b) {
   const as = Math.sin(a.yaw), ac = Math.cos(a.yaw), bs = Math.sin(b.yaw), bc = Math.cos(b.yaw);
   let deep = 0, nx = 0, nz = 0;
-  for (const za of HULL_Z) {
+  for (const [za, ra] of HULL) {
     const ax = a.x + as * za, az = a.z + ac * za;
-    for (const zb of HULL_Z) {
+    for (const [zb, rb] of HULL) {
       const dx = ax - (b.x + bs * zb), dz = az - (b.z + bc * zb), d = Math.hypot(dx, dz);
-      if (d > 1e-3 && 2 * HULL_R - d > deep) { deep = 2 * HULL_R - d; nx = dx / d; nz = dz / d; }
+      if (d > 1e-3 && ra + rb - d > deep) { deep = ra + rb - d; nx = dx / d; nz = dz / d; }
     }
   }
   if (deep <= 0) return 0;

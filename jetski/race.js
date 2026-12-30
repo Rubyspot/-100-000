@@ -20,7 +20,7 @@ import { createOcean } from './ocean.js';
 import { buildWorld, loadWorldTextures, YELLOW, RAMP_LEN } from './world.js';
 import { Craft, bumpCrafts } from './craft.js';
 import { loadJetski, makeJetski, makeGloves, makeJaneRider, makeSimpleRider, SEAT, JET_BLACK } from './models.js';
-import { createWake, createSpray, createStreaks, createConfetti } from './effects.js';
+import { createWake, createSpray, createStreaks, createConfetti, createRings } from './effects.js';
 import { Sfx } from './sfx.js';
 import { createControls } from './controls.js';
 import { createHud, loadFonts, money, clock, COLORS } from './hud.js';
@@ -34,6 +34,7 @@ const TRACKS = ['indecision-let-that-go.mp3', 'seagulls-love-too.mp3', 'on-my-ow
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const clamp = THREE.MathUtils.clamp;
 
+const JANE_PINK = 0xff3f9c, JANE_WHITE = 0xf6f3ef; // her jetski
 export function createRace({ renderer, embedded = false, onExit = null, options = {} }) {
   const O = {
     autopilot: false,      // true, 'wander' or 'sloppy': rides by itself, for testing
@@ -83,6 +84,8 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
   let sky, world, ocean, course, hud, gulls, controls, sfx, spray, confetti, streaks, spark = null;
   const player = { craft: new Craft(), ski: null, wake: null, gloves: null };
   const jane = { craft: new Craft(), ski: null, wake: null, rider: null };
+  let rings = null;
+  const plunge = { y: 0, vy: 0, p: 0, vp: 0 }; // her hull under the waterline after a landing: down (m), then rearing up out of its own splash (radians), on springs
   const layout = { grips: [new THREE.Vector3(), new THREE.Vector3()], pivot: new THREE.Vector3(), fit: new THREE.Vector3() };
   let eyeY = 1.5;
   let built = false, active = false, backAside = false;
@@ -111,7 +114,7 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
     scene.environment = sky.env;
 
     player.ski = makeJetski(YELLOW, sky.env, { riser: O.riser, below: O.below, ahead: O.ahead, accent: JET_BLACK });
-    jane.ski = makeJetski(JET_BLACK, sky.env, { riser: 0, accent: YELLOW }); // the stock bar: her scan's hands are at its height
+    jane.ski = makeJetski(JANE_PINK, sky.env, { riser: 0, accent: JANE_WHITE }); // the stock bar: her scan's hands are at its height
     player.gloves = makeGloves(player.ski);
     scene.add(player.ski.root, jane.ski.root);
     eyeY = player.ski.eye.y;
@@ -138,6 +141,7 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
     await sfx.loadEngine(); // a small module; the engines made at the start use it
     player.wake = createWake(scene, ocean);
     jane.wake = createWake(scene, ocean);
+    rings = createRings(scene, ocean);
     spray = createSpray(scene, sky.uniforms.sunColor.value, SUN_DIR);
     confetti = createConfetti(scene);
     streaks = O.streaks ? createStreaks(holder) : null;
@@ -199,7 +203,7 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
     Object.assign(ai, { dist: d0, idx: i, finish: null, side: 0 });
     viewY = player.craft.y;
     layout.fit.set(0, 0, 0);
-    player.wake.reset(); jane.wake.reset();
+    player.wake.reset(); jane.wake.reset(); rings.reset(); plunge.y = plunge.vy = plunge.p = plunge.vp = 0;
     gulls.reset(elapsed);
     controls.release();
     hud.results(null, elapsed);
@@ -421,10 +425,12 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
     slapCool -= dt;
     for (const c of [pc, jc]) {
       if (c === pc && c.landing > 0.35 && c.landing < 1.5 && slapCool < 0) { sfx.slap(c.landing); slapCool = 0.18; }
+      if (c === jc && c.landing > 0.6) { plunge.vy = -Math.min(4, c.landing * 0.8); plunge.vp = Math.min(2.6, c.landing * 0.55); }
       if (c.landing < 1.5) continue;
       const w = ocean.heightAt(c.x, c.z, elapsed);
       sfx.splash(c.landing, c === pc ? null : _a.set(c.x, w, c.z));
-      spray.burst(c.x, w + 0.1, c.z, c.landing);
+      spray.burst(c.x, w + 0.1, c.z, c.landing * 1.1, c.vx * 0.6, c.vz * 0.6);
+      rings.hit(c.x, c.z, 1.1 + c.landing * 0.16, Math.min(1, c.landing * 0.22));
       if (c === pc) {
         if (race.airPeak > 0.8 && racing) {
           pc.boost = Math.max(pc.boost, 0.7 + Math.min(1.1, race.airPeak - 0.8));
@@ -471,9 +477,13 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
     ps.root.rotation.y = pc.yaw;
     ps.body.rotation.set(pc.pitch, 0, pc.lean * 0.35, 'YXZ');
     ps.bar.rotation.y = pc.steer * 0.42;
-    js.root.position.set(jc.x, jc.y, jc.z);
+    for (let i = 0, e = Math.min(dt, 0.05) / 4; i < 4; i++) {
+      plunge.vy += (-26 * plunge.y - 5 * plunge.vy) * e; plunge.y += plunge.vy * e;
+      plunge.vp += (-17 * plunge.p - 4 * plunge.vp) * e; plunge.p += plunge.vp * e;
+    }
+    js.root.position.set(jc.x, jc.y + plunge.y, jc.z);
     js.root.rotation.y = jc.yaw;
-    js.body.rotation.set(jc.pitch, 0, jc.lean, 'YXZ');
+    js.body.rotation.set(jc.pitch + plunge.p, 0, jc.lean, 'YXZ');
     js.bar.rotation.y = jc.steer * 0.35;
     // The view follows the hull's height (jumps included) without its jitter.
     const rest = -0.2;
@@ -662,6 +672,7 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
     player.wake.setTint(boostK);
     player.wake.update(dt, elapsed, pc.x, pc.z, pc.yaw, pc.speed, pc.wet);
     jane.wake.update(dt, elapsed, jc.x, jc.z, jc.yaw, jc.speed, jc.wet);
+    rings.update(dt, elapsed);
     camera.getWorldPosition(_cam);
     const eyes = renderer.xr.isPresenting ? renderer.xr.getCamera().cameras : null;
     spray.view(_cam, (eyes && eyes.length ? eyes[0].viewport.w : renderer.domElement.height) || 1600);

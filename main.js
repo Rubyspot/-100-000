@@ -23,6 +23,7 @@ import { createPlayButton } from './play-button.js';
 import { createJane } from './jane/jane.js';
 import { createSplatJane, JANE_SCANS } from './jane/splat-jane.js';
 import { createHouse, START as HOUSE_START, JANE_AT as HOUSE_JANE } from './house/house.js';
+import { createOpening, OPENING_FEATURES } from './opening/index.js';
 
 const params = new URLSearchParams(location.search);
 const num = (name, def) => {
@@ -90,9 +91,9 @@ const SPARK_KNOBS = {
 };
 // The house is drawn sharper than the splats were, and without the blurred
 // border (Ilia, Dec 28: it showed as a rectangle fixed to the view).
-const FB = Math.min(1.5, Math.max(0.3, num('fb', HOUSE ? 0.9 : 0.8)));
+const FB = Math.min(1.5, Math.max(0.3, num('fb', 0.8)));
 const FFR = Math.min(1, Math.max(0, num('ffr', HOUSE ? 0 : 1)));
-const RACE_FFR = Math.min(1, Math.max(0, num('raceffr', 1)));
+const RACE_FFR = Math.min(1, Math.max(0, num('raceffr', HOUSE ? 0 : 1)));
 // Where Jane stands, in the scan's own x,z. In the room: clear floor right of
 // the coffee table, 0.5 m further right than the first spot (Ilia, Nov 16),
 // as on the test page. On the stage: its origin, on the deck in front of the
@@ -1200,6 +1201,58 @@ function startSequence() {
   // Jane is in the room already, in her first pose, seen through the portal.
   splatJane?.appear(0, false, false);
   startMusic();
+  if (opening) { endOpening(); if (state.fixedT === undefined) beginOpening(); }
+}
+
+// The opening for the house (opening/): it reads the room, opens the spiral
+// portal on a wall or in the air, and the gull and the bill play their part. It
+// works in a space of its own, as the headset measures the room. Once it knows
+// where the portal is, that space and the player are put where the flight
+// through it ends at START, facing Jane; the house never moves. ?opening=old
+// brings back the short one before it.
+const op = { on: false, q: new THREE.Quaternion(), p: new THREE.Vector3() };
+const opening = !HOUSE || params.get('opening') === 'old' ? null : createOpening({
+  renderer, scene, camera, listener, options: { wall: params.get('wall') !== '0' },
+  onPortal({ entry }) {
+    const end = new THREE.Vector3(0, 0, -opening.beyond).applyQuaternion(entry.quaternion).add(entry.position).setY(0);
+    op.q.copy(anchor.quaternion).multiply(entry.quaternion.clone().invert());
+    op.p.set(HOUSE_START.x, 0, HOUSE_START.z).sub(end.applyQuaternion(op.q));
+    followOpening();
+  },
+  onBill: () => window.dispatchEvent(new Event('scene:bill-falls')),
+  onEnter() { state.inside = true; setWorldMasked(false); },
+  onDone() {
+    op.on = false;
+    followOpening();
+    // From here on it is as if the old sequence had just arrived.
+    state.start = clock.now - T_ARRIVE - 0.01;
+    state.insideAt = 0;
+    state.arrived = true;
+    window.dispatchEvent(new Event('scene:arrived'));
+  },
+});
+if (opening) {
+  opening.parts.quiet.group.add(fakeRoom);
+  fakeRoom.position.set(0, 0, opening.parts.quiet.half - opening.parts.quiet.wall);
+  fakeRoom.children[0].renderOrder = -99.5; // after the hole's mask, before the depth round it (opening/portal.js), which would hide it
+}
+function followOpening() {
+  opening.root.position.copy(op.p); opening.root.quaternion.copy(op.q);
+  rig.position.copy(opening.rig.position).applyQuaternion(op.q).add(op.p); rig.quaternion.copy(op.q);
+  opening.root.updateMatrixWorld(true); rig.updateMatrixWorld(true);
+}
+function beginOpening() {
+  op.on = true;
+  op.q.copy(rig.quaternion); op.p.copy(rig.position);
+  opening.rig.position.set(0, 0, 0);
+  opening.start();
+  followOpening();
+  portal.visible = portalMask.visible = ring.visible = false;
+}
+function endOpening() {
+  if (!op.on) return;
+  op.on = false;
+  opening.stop();
 }
 
 const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), camLocal = new THREE.Vector3(), camWorld = new THREE.Vector3();
@@ -1207,6 +1260,15 @@ const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), camLocal = new THREE.V
 function update(t, dt) {
   ringMaterial.uniforms.time.value = t;
   if (!state.running) return;
+  if (op.on && state.fixedT !== undefined) { endOpening(); portal.visible = portalMask.visible = ring.visible = true; } // a test's frozen time
+  if (op.on) {
+    const inXr = renderer.xr.isPresenting;
+    opening.update({ time: t, dt, frame: inXr ? clock.frame : null, ref: inXr ? renderer.xr.getReferenceSpace() : null, session: inXr ? renderer.xr.getSession() : null });
+    if (op.on) followOpening();
+    fakeRoom.visible = !state.inside && !(inXr && opening.passthrough);
+    hands.visible = state.inside || (inXr && !opening.passthrough);
+    return;
+  }
   const T = state.fixedT ?? (t - state.start);
 
   // Flight: move the player rig along the anchor's forward direction.
@@ -1493,7 +1555,7 @@ function enterRace() {
 function leaveRace(result, quiet = false) {
   if (!raceBox.on) return;
   raceBox.on = false;
-  renderer.xr.setFoveation(HOUSE ? pace.rim : FFR);
+  renderer.xr.setFoveation(FFR);
   raceBox.api.stop();
   if (quiet) return;
   playSong(betweenSong);
@@ -1549,19 +1611,6 @@ function warmHeadset(what, cam = camera) {
   try { renderer.compile(what, cam); } catch (err) { console.warn('warm-up:', err); }
   renderer.xr.multiviewWarm = false;
 }
-// When the house runs below the headset's rate, the picture gets less sharp
-// towards its rim, step by step, until it keeps up (?ffr= fixes it).
-const pace = { n: 0, t0: 0, rim: FFR };
-function keepPace() {
-  if (!HOUSE || params.has('ffr') || !renderer.xr.isPresenting || !state.inside || video.playing || raceBox.on) { pace.n = 0; return; }
-  const now = performance.now();
-  if (pace.n++ === 0) { pace.t0 = now; return; }
-  if (now - pace.t0 < 3000) return;
-  const fps = (pace.n - 1) * 1000 / (now - pace.t0), goal = renderer.xr.getSession()?.frameRate || 72;
-  pace.n = 0;
-  if (fps < goal * 0.93 && pace.rim < 1) { pace.rim = Math.min(1, pace.rim + 0.34); renderer.xr.setFoveation(pace.rim); }
-}
-
 // ---------- speed log (test links only) ----------
 // On this PC's test server the headset reports its frame rate every 10 s.
 const TEST_LINK = /trycloudflare|localhost|127\.0\.0\.1/.test(location.host);
@@ -1590,7 +1639,7 @@ function speedLog() {
   const now = performance.now();
   slog.worst = Math.max(slog.worst, now - slog.last); slog.last = now; slog.n++;
   if (now - slog.t0 < 10000) return;
-  const where = raceBox.on ? 'race' : video.playing ? 'video' : state.inside ? 'house' : 'opening', i = renderer.info.render;
+  const where = raceBox.on ? 'race' : video.playing ? 'video' : state.inside ? 'house' : op.on ? 'opening ' + opening.phase : 'opening', i = renderer.info.render;
   note(`site ${where} ${(slog.n * 1000 / (now - slog.t0)).toFixed(1)} fps, longest frame ${slog.worst.toFixed(0)} ms, draws ${i.calls} tris ${i.triangles} scale ${FB} rim ${renderer.xr.getFoveation()} rate ${renderer.xr.getSession()?.frameRate} ${renderer.xr.useMultiview(renderer.getRenderTarget()) ? 'one pass' : 'two passes'}`);
   Object.assign(slog, { n: 0, t0: now, worst: 0 });
 }
@@ -1638,6 +1687,7 @@ renderer.setAnimationLoop((rawTime, frame) => {
     // Gentle head sway in the flat preview so depth reads.
     camera.position.set(Math.sin(t * 0.5) * 0.04, 1.6, 0);
   }
+  clock.frame = frame;
   update(t, dt);
   splatJane?.update(t);
   if (house && house.root.visible) {
@@ -1705,7 +1755,6 @@ renderer.setAnimationLoop((rawTime, frame) => {
   renderer.render(scene, camera);
   speedLog();
   showFps();
-  keepPace();
 });
 
 // Jane's first pose is in before the start (she's in the room from the
@@ -1714,6 +1763,7 @@ const sceneReady = Promise.all([
   room ? room.initialized.catch((err) => { throw new Error(`world: ${err.message || err}`); }) : houseReady.catch((err) => { throw new Error(`house: ${err.message || err}`); }),
   gullReady.catch((err) => { throw new Error(`seagull: ${err.message || err}`); }),
   billReady.catch((err) => { throw new Error(`bill: ${err.message || err}`); }),
+  opening?.ready,
   splatJane?.firstReady,
   outsideReady,
 ]);
@@ -1758,12 +1808,16 @@ async function enterXr() {
   try {
     const session = await navigator.xr.requestSession(xrMode, {
       requiredFeatures: ['local-floor'],
-      optionalFeatures: ['hand-tracking', 'layers'],
+      optionalFeatures: [...new Set(['hand-tracking', 'layers', ...(opening ? OPENING_FEATURES : [])])].filter((name) => name !== 'local-floor'),
     });
     renderer.setClearColor(0x000000, 0);
     video.unlock();
     listener.context.resume();
     await renderer.xr.setSession(session);
+    renderer.xr.setFoveation(FFR);
+    // A rate it can keep looks smoother than a higher one it misses.
+    const rate = num('hz', 72);
+    if (HOUSE && session.supportedFrameRates && Array.from(session.supportedFrameRates).includes(rate)) session.updateTargetFrameRate(rate).catch(() => {});
     $('ui').hidden = true;
     // Pinch (select) with either hand replays once the sequence has finished.
     // Pinch while pointing at the ball also plays.
@@ -1785,6 +1839,7 @@ async function enterXr() {
     // card is back. 'scene:session-end' tells Jane.
     session.addEventListener('end', () => {
       state.running = false;
+      endOpening();
       rig.position.set(0, 0, 0);
       rig.rotation.set(0, 0, 0);
       house?.move.stop();
@@ -1828,7 +1883,7 @@ renderer.domElement.addEventListener('click', (e) => {
   if (playBall.visible && rc.intersectObjects(playButton.hits, false).length) startVideo();
 });
 window.__startVideo = startVideo;
-window.__debug = { state, room, playBall, playButton, video, worldRoot, gull, bill, splatJane, music, songs, spark, videoControls, gullVoice, raceBox, enterRace, leaveRace, hands, quitButton, times: { T_PORTAL, T_GLIDE, T_ARRIVE } };
+window.__debug = { opening, op, state, room, playBall, playButton, video, worldRoot, gull, bill, splatJane, music, songs, spark, videoControls, gullVoice, raceBox, enterRace, leaveRace, hands, quitButton, times: { T_PORTAL, T_GLIDE, T_ARRIVE } };
 
 // Test hook: freeze the sequence at a given time (seconds).
 window.__setSequenceTime = (T) => { state.fixedT = T; };

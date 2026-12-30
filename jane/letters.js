@@ -8,9 +8,9 @@
 //   letters.update(t, janePosition, headPosition) every frame; letters.clear()
 import * as THREE from 'three';
 
-const CAP = 0.125;        // height of a capital, metres
+const CAP = 0.085;        // height of a capital, metres
 const LINE = 1.42;        // line distance, in capitals
-const WIDE = 12.4;        // longest line, in capitals (about 1.5 m)
+const WIDE = 13.2;        // longest line, in capitals (about 1.1 m)
 const GAP = 0.05;         // extra room between letters, in capitals
 const IN_FRONT = 1;       // metres from Jane towards the guest
 const WAIST = 1.02;       // height of the middle of the text
@@ -64,14 +64,14 @@ export function makeLetters() {
     fragmentShader: /* glsl */`
       varying vec3 vN, vV; varying float vY, vZ;
       void main() {
-        // Bubble-gum plastic with its own light, so it reads anywhere in the room.
+        // Soft, powdery pink with its own light, so it reads anywhere in the room.
         vec3 n = normalize(vN), v = normalize(vV), l = normalize(vec3(-0.35, 0.8, 0.6));
         float front = smoothstep(0.13, 0.19, vZ);
-        vec3 face = mix(vec3(0.88, 0.012, 0.24), vec3(1.0, 0.13, 0.44), smoothstep(-0.5, 0.6, vY));
-        vec3 side = vec3(0.20, 0.0, 0.10);
+        vec3 face = mix(vec3(0.90, 0.24, 0.40), vec3(1.0, 0.44, 0.58), smoothstep(-0.5, 0.6, vY));
+        vec3 side = vec3(0.42, 0.10, 0.19);
         vec3 col = mix(side, face, front) * (0.62 + 0.5 * max(dot(n, l), 0.0));
-        col += vec3(1.0, 0.75, 0.86) * pow(max(dot(reflect(-l, n), v), 0.0), 26.0) * 0.75;
-        col += vec3(1.0, 0.35, 0.65) * pow(1.0 - max(dot(n, v), 0.0), 3.0) * 0.25;
+        col += vec3(1.0, 0.75, 0.86) * pow(max(dot(reflect(-l, n), v), 0.0), 18.0) * 0.28;
+        col += vec3(1.0, 0.62, 0.74) * pow(1.0 - max(dot(n, v), 0.0), 3.0) * 0.16;
         gl_FragColor = vec4(min(col, 1.0), 1.0);
         #include <colorspace_fragment>
       }`,

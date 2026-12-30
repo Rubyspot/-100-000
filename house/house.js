@@ -12,12 +12,12 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
-export const JANE_AT = new THREE.Vector3(-1.65, 0, -1.7), START = new THREE.Vector3(-0.68, 0, 1.455); // beside the red table; where the flight ends, straight in through the open doorway, facing her
+export const JANE_AT = new THREE.Vector3(-1.65, 0, -1.7), START = new THREE.Vector3(-0.827, 0, 0.977); // beside the red table; where the flight ends, straight in through the open doorway, facing her
 
 export async function createHouse({ renderer, camera, rig, onProgress = () => {} }) {
 const A = new URL('./assets/', import.meta.url).href, Q = new URLSearchParams(), LITE = true, QUICK = true, FX = false, ENV = 0.9;
 const JANE_YAW = THREE.MathUtils.degToRad(5), PANO_YAW = THREE.MathUtils.degToRad(114), SAND_Y = -1.25;
-const SOLE = { stand: 0.006, shaka: 0.045, heart: 0.041, sing: 0.041, dance: -0.008, talk1: 0.008, talk2: 0.007, talk3: 0.009, talk4: 0.005, talk5: 0.007, talk6: 0.008, chat1: 0.009, chat2: 0.008 }; // how far each pose has to move for the soles to rest on the carpet
+const SOLE = { stand: 0.006, shaka: 0.045, heart: 0.041, sing: 0.041, dance: -0.008, talk1: 0.008, talk2: 0.007, talk3: 0.009, talk4: 0.005, talk5: 0.007, talk6: 0.008, chat1: 0.009, chat2: 0.008, warrior2: 0.008, mountain: 0.008, stretch: 0.008, namaste: 0.008 }; // how far each pose has to move for the soles to rest on the carpet
 const scene = new THREE.Group(); scene.name = 'house';
 const got = {}, size = {};
 const tick = (name, e) => { got[name] = e.loaded; size[name] = e.total || e.loaded; const s = (o) => Object.values(o).reduce((a, b) => a + b, 0); onProgress(s(got) / Math.max(1, s(size))); };
@@ -536,11 +536,14 @@ scene.traverse((o) => {
 // ---- Jane is never still: she goes from one move to the next, with a groove on top, and moves her hands and face while she talks ----
 // Motion capture of real people in conversation (BEAT dataset, Apache-2.0,
 // tools/talk/retarget.py): lively takes for talking, calmer ones in between.
-const MOVES = [['chat1', 7.2], ['talk6', 7.2], ['chat2', 7.2], ['talk4', 7.2], ['talk3', 7.2], ['talk5', 7.2]];
+// Between them she does yoga (the Unreal project's clips, tools/talk/yoga.py):
+// hands together and breathing with a slow bow, the warrior, the long side
+// stretch to one side and to the other.
+const YOGA = { namaste: 8.1, warrior2: 18.1, mountain: 17.7, stretch: 19.8 };  // seconds: each begins and ends standing
+const MOVES = [['chat1', 7.2], ['namaste', 8.1], ['mountain', 17.7], ['talk6', 7.2], ['chat2', 7.2], ['warrior2', 18.1], ['namaste', 8.1], ['talk4', 7.2], ['stretch', 19.8], ['talk5', 7.2]];
 const TALK = ['talk1', 'talk5', 'talk2', 'talk3', 'talk6', 'talk4'];           // while she speaks
-const GESTURE = { wave: 'talk1', dance: 'talk2', heart: 'talk5', point: 'talk3', meditate: 'chat2', shrug: 'talk6', sing: 'talk4', shaka: 'talk2' };
-{
-  const bin = await fetch(new URL('./assets/talk.bin', import.meta.url)).then((r) => { if (!r.ok) throw new Error('talk.bin ' + r.status); return r.arrayBuffer(); });
+const GESTURE = { wave: 'talk1', dance: 'talk2', heart: 'talk5', point: 'talk3', meditate: 'namaste', shrug: 'talk6', sing: 'talk4', shaka: 'talk2' };
+for (const bin of await Promise.all(['talk', 'yoga'].map((f) => fetch(new URL(`./assets/${f}.bin`, import.meta.url)).then((r) => { if (!r.ok) throw new Error(`${f}.bin ${r.status}`); return r.arrayBuffer(); })))) {
   const n = new DataView(bin).getUint32(0, true), info = JSON.parse(new TextDecoder().decode(new Uint8Array(bin, 4, n))), at = 4 + n;
   for (const c of info.clips) {
     const times = Float32Array.from({ length: c.n }, (_, i) => i / info.fps);
@@ -550,7 +553,7 @@ const GESTURE = { wave: 'talk1', dance: 'talk2', heart: 'talk5', point: 'talk3',
     a.setLoop(THREE.LoopPingPong, Infinity);
   }
 }
-const live = { move: 0, until: 0, t: 0, talk: 0, talking: false, level: 0, clip: '', chainAt: -1 };
+const live = { said: 0, breath: 0, calm: 0, move: 0, until: 0, t: 0, talk: 0, talking: false, level: 0, clip: '', chainAt: -1 };
 // Moves are blended by their own weights, always adding up to 1, so a change in
 // the middle of another change does not make her jump.
 const mix = {}; let fadeFor = 0.7;
@@ -569,23 +572,37 @@ const GROOVE = [['spine_01', 0.035, 0.05, 0], ['spine_03', 0.045, 0.07, 0.4], ['
   ['upperarm_l', 0.07, 0.05, 0.3], ['upperarm_r', 0.07, 0.05, 1.9], ['lowerarm_l', 0.13, 0.05, 0.9], ['lowerarm_r', 0.13, 0.05, 2.6], ['hand_l', 0.12, 0.1, 1.5], ['hand_r', 0.12, 0.1, 3.1]]
   .map(([n, a, b, ph]) => ({ node: jane.getObjectByName(n), a, b, ph, arm: /arm|hand/.test(n), base: new THREE.Quaternion() }));
 for (const g of GROOVE) g.base.copy(g.node.quaternion);
+// Breathing, on top of everything: the chest opens and rises, the shoulders
+// lift a little and the head stays level. Deeper and slower in the yoga.
+// Each bone turns about the room's own sideways or forward axis.
+const BREATH = [['spine_04', 'x', -0.020], ['spine_05', 'x', -0.026], ['neck_01', 'x', 0.024], ['neck_02', 'x', 0.016], ['clavicle_l', 'z', 0.034], ['clavicle_r', 'z', -0.034]]
+  .map(([n, ax, a]) => {
+    const node = jane.getObjectByName(n), q = new THREE.Quaternion(), up = [];
+    for (let o = node; o && o !== jane; o = o.parent) up.push(o);
+    for (const o of up.reverse()) q.multiply(o.quaternion);
+    return { node, a, axis: new THREE.Vector3(ax === 'x' ? 1 : 0, 0, ax === 'z' ? 1 : 0).applyQuaternion(q.invert()), base: GROOVE.find((g) => g.node === node)?.base || new THREE.Quaternion().copy(node.quaternion) };
+  });
 const gq = new THREE.Quaternion(), ge = new THREE.Euler();
 function animate(dt) {
   live.t += dt; const t = live.t;
-  head.quaternion.copy(headBase); for (const g of GROOVE) g.node.quaternion.copy(g.base);   // undo last frame's additions: the mixer skips unchanged tracks
+  head.quaternion.copy(headBase); for (const g of GROOVE) g.node.quaternion.copy(g.base); for (const b of BREATH) b.node.quaternion.copy(b.base);   // undo last frame's additions: the mixer skips unchanged tracks
   if (t > live.until) {
-    if (live.talking) play(TALK[live.move++ % TALK.length], 7.2);
-    else { const [n, s] = MOVES[live.move++ % MOVES.length]; play(n, s); }
+    if (live.talking) play(TALK[live.said++ % TALK.length], 7.2, live.clip in YOGA ? 1.2 : 0.7);
+    else { const [n, s] = MOVES[live.move++ % MOVES.length]; play(n, s, n in YOGA || live.clip in YOGA ? 1.2 : 0.7); }
   }
   live.talk += ((live.talking ? 1 : 0) - live.talk) * Math.min(1, dt * 4);
   cap.on = live.talking;
   blend(dt); mixer.update(dt);
-  const danced = actions.dance?.isRunning() ? actions.dance.getEffectiveWeight() : 0, k = 0.22 * (1 - danced), W = 2 * Math.PI * 0.8;     // a slow beat, 96 bpm in half time
+  const danced = actions.dance?.isRunning() ? actions.dance.getEffectiveWeight() : 0, yoga = Object.keys(YOGA).reduce((s, n) => s + (actions[n].isRunning() ? actions[n].getEffectiveWeight() : 0), 0), k = 0.22 * (1 - danced) * (1 - 0.75 * yoga), W = 2 * Math.PI * 0.8;     // a slow beat, 96 bpm in half time
   for (const g of GROOVE) {
     g.base.copy(g.node.quaternion);
     const up = g.arm ? 1 + live.talk * (0.9 + 0.8 * live.level) : 1, s = Math.sin(t * W + g.ph), c = Math.sin(t * W * 0.5 + g.ph * 1.7), n = Math.sin(t * 1.37 + g.ph * 3.1);
     g.node.quaternion.multiply(gq.setFromEuler(ge.set(g.a * k * up * (0.7 * s + 0.3 * n), g.b * k * up * c, g.a * k * up * (0.6 * c + 0.4 * n))));
   }
+  live.calm += (yoga - live.calm) * Math.min(1, dt);
+  live.breath = (live.breath + dt / (3.7 + 1.5 * live.calm)) % 1;                       // one breath: in for two fifths of it, out for the rest
+  const f = live.breath, air = (f < 0.4 ? 0.5 - 0.5 * Math.cos(Math.PI * f / 0.4) : 0.5 + 0.5 * Math.cos(Math.PI * (f - 0.4) / 0.6)) * (0.8 + 0.5 * live.calm) * (1 - danced);
+  for (const b of BREATH) { if (!GROOVE.some((g) => g.node === b.node)) b.base.copy(b.node.quaternion); b.node.quaternion.multiply(gq.setFromAxisAngle(b.axis, b.a * air)); }
   let y = 0, w = 0; for (const n in actions) { const e = actions[n].isRunning() ? actions[n].getEffectiveWeight() : 0; y += e * (SOLE[n] || 0); w += e; } if (w > 0) jane.position.y = y / w;
 }
 play('chat1', 7.2);
@@ -596,7 +613,7 @@ const janeApi = {
   appear() { jane.visible = blob.visible = true; live.chainAt = -1; },
   hide() { jane.visible = blob.visible = false; live.chainAt = -1; janeApi.talk(false); },
   chain() { live.chainAt = live.t + 8; },                   // the play button comes up this long after the player arrived, as before
-  talk(on, level = 0) { if (on && !live.talking && live.clip.startsWith('chat')) live.until = Math.min(live.until, live.t + 0.4); live.talking = on; live.level += (level - live.level) * 0.35; },
+  talk(on, level = 0) { if (on && !live.talking && (live.clip.startsWith('chat') || live.clip in YOGA)) live.until = Math.min(live.until, live.t + 0.4); live.talking = on; live.level += (level - live.level) * 0.35; },
   gesture(name) { const n = GESTURE[name]; if (n) play(n, 7.2, 0.6); },
   hit: (ray) => jane.visible && ray.intersectObject(janeHit).length > 0,
 };

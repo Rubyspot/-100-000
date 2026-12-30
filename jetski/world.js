@@ -755,7 +755,7 @@ export function buildWorld({ sky, font = 'system-ui, sans-serif', textures = nul
 
   // ---------- islands and rock stacks ----------
 
-  const solids = []; // { x, z, r } for placing things; collisions use the distance field
+  const solids = []; // { x, z, r } for placing things; collisions use the drawn shore (shoreDist)
   // A limestone tower: undercut at the waterline, steep sides, green crown.
   function addStack(x, z, r, h, { segs = 0, squash = 1, leaves = 0.26 } = {}) {
     const SEG0 = segs || Math.max(20, Math.min(64, Math.round(r * 2.1)));
@@ -872,7 +872,7 @@ export function buildWorld({ sky, font = 'system-ui, sans-serif', textures = nul
 
   // ---------- rock arches over the canals ----------
 
-  const arches = [];
+  const arches = [], archTris = [deco.idx.length, 0];
   for (const cp of ARCH_CPS) {
     const k = idxOfCp(cp), p = pts[k], t = tans[k], r = rights[k];
     const span = half[k] + 3.2, top = 11.5, thick = 4.5, depth = 7;
@@ -900,6 +900,7 @@ export function buildWorld({ sky, font = 'system-ui, sans-serif', textures = nul
     }
     arches.push({ idx: k, pos: p.clone() });
   }
+  archTris[1] = deco.idx.length;
 
   // ---------- height grid, distance field, baked light ----------
 
@@ -1575,33 +1576,115 @@ export function buildWorld({ sky, font = 'system-ui, sans-serif', textures = nul
 
   // ---------- collisions ----------
 
-  // Keep a craft off the land: it slides along shores and walls. The speed
-  // into the rock is removed (with a small bounce) and a little is lost.
+  // The shore as it is drawn, not the one metre grid above: the triangles of
+  // the land and of the rock arches cut at two heights, just over the water
+  // and at a hull's deck (a rock may lean out over its foot). Each cut is a
+  // set of short lines that know which side the water is on.
+  const CUTS = [0.12, 0.6], SC = 3, SN = Math.ceil(GN / SC);
+  const shore = CUTS.map(() => ({ seg: [], cells: new Map() }));
+  {
+    const cut = (P, I, from, to, clear) => {
+      for (let t = from; t < to; t += 3) {
+        const v = [I[t] * 3, I[t + 1] * 3, I[t + 2] * 3], y = v.map((o) => P[o + 1]);
+        const lo = Math.min(...y), hi = Math.max(...y);
+        CUTS.forEach((h, n) => {
+          if (lo >= h || hi < h) return;
+          const e = [];
+          for (let k = 0; k < 3; k++) {
+            const p = v[k], q = v[(k + 1) % 3], y0 = P[p + 1], y1 = P[q + 1];
+            if ((y0 < h) !== (y1 < h)) { const f = (h - y0) / (y1 - y0); e.push(P[p] + (P[q] - P[p]) * f, P[p + 2] + (P[q + 2] - P[p + 2]) * f); }
+          }
+          if (e.length !== 4 || Math.hypot(e[2] - e[0], e[3] - e[1]) < 1e-4) return;
+          // The face's normal, seen from above, points out over the water.
+          const [a, b, c] = v, ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], wx = P[c] - P[a], wy = P[c + 1] - P[a + 1], wz = P[c + 2] - P[a + 2];
+          const dx = e[2] - e[0], dz = e[3] - e[1], dl = Math.hypot(dx, dz), side = (uy * wz - uz * wy) * -dz + (ux * wy - uy * wx) * dx < 0 ? -1 : 1;
+          if (clear && landDist((e[0] + e[2]) / 2, (e[1] + e[3]) / 2) < -2) return; // inside a cliff
+          const S = shore[n], id = S.seg.length;
+          S.seg.push(e[0], e[1], dx, dz, dl * dl, (-dz / dl) * side, (dx / dl) * side);
+          for (let gz = Math.floor((Math.min(e[1], e[3]) - G0) / SC); gz <= Math.floor((Math.max(e[1], e[3]) - G0) / SC); gz++)
+            for (let gx = Math.floor((Math.min(e[0], e[2]) - G0) / SC); gx <= Math.floor((Math.max(e[0], e[2]) - G0) / SC); gx++) {
+              const key = gz * SN + gx, list = S.cells.get(key);
+              if (list) list.push(id); else S.cells.set(key, [id]);
+            }
+        });
+      }
+    };
+    cut(land.pos, land.idx, 0, land.idx.length, false);
+    cut(deco.pos, deco.idx, archTris[0], archTris[1], true);
+    for (const S of shore) S.seg = new Float32Array(S.seg);
+  }
+  // Distance from a point to the drawn shore, metres: positive over water.
+  // Looks one cell around, so beyond SC it is just "far" (or deep inside).
+  const drawn = { d: 99, nx: 0, nz: 0 };
+  function shoreDist(x, z) {
+    drawn.d = 99;
+    const gx = Math.floor((x - G0) / SC), gz = Math.floor((z - G0) / SC);
+    for (const S of shore) {
+      const seg = S.seg;
+      let best = SC * SC, bx = 0, bz = 0, ox = 0, oz = 0;
+      for (let a = gz - 1; a <= gz + 1; a++) for (let b = gx - 1; b <= gx + 1; b++) {
+        const list = S.cells.get(a * SN + b);
+        if (!list) continue;
+        for (const i of list) {
+          const px = x - seg[i], pz = z - seg[i + 1], f = clamp((px * seg[i + 2] + pz * seg[i + 3]) / seg[i + 4], 0, 1);
+          const qx = px - seg[i + 2] * f, qz = pz - seg[i + 3] * f, d2 = qx * qx + qz * qz;
+          if (d2 > best + 1e-4) continue;
+          // At a corner two lines are equally near: their sides count together.
+          if (d2 < best - 1e-4) { ox = 0; oz = 0; }
+          if (d2 < best) { best = d2; bx = qx; bz = qz; }
+          ox += seg[i + 5]; oz += seg[i + 6];
+        }
+      }
+      if (best >= SC * SC) continue;
+      const d = Math.sqrt(best), out = bx * ox + bz * oz >= 0 ? 1 : -1;
+      if (d * out < drawn.d) {
+        drawn.d = d * out;
+        if (d > 1e-3) { drawn.nx = (bx / d) * out; drawn.nz = (bz / d) * out; } else { const l = Math.hypot(ox, oz) || 1; drawn.nx = ox / l; drawn.nz = oz / l; }
+      }
+    }
+    return drawn;
+  }
+
+  // Keep a craft off the land: it slides along shores and walls. The hull
+  // touches with its own outline, and where it touches decides how it turns.
+  // The speed into the rock is taken out and a little is lost.
   // Returns { hit: speed into the land, scrape: 0..1 }.
-  const HULL = 1.15;
   const hitResult = { hit: 0, scrape: 0, nx: 0, nz: 0 };
   function collide(c, dt) {
     hitResult.hit = 0; hitResult.scrape = 0;
-    const d = landDist(c.x, c.z);
-    if (d >= HULL) return hitResult;
-    let gx = landDist(c.x + 1.2, c.z) - landDist(c.x - 1.2, c.z), gz = landDist(c.x, c.z + 1.2) - landDist(c.x, c.z - 1.2);
-    const gl = Math.hypot(gx, gz);
-    if (gl < 1e-4) return hitResult;
-    gx /= gl; gz /= gl;
-    const push = Math.min(HULL - d, 12 * dt + 0.05);
-    c.x += gx * push; c.z += gz * push;
-    const vn = c.vx * gx + c.vz * gz;
-    if (vn < 0) {
-      c.vx -= gx * vn * 1.2; c.vz -= gz * vn * 1.2;
-      const keep = 1 - Math.min(0.22, -vn * 0.022);
-      c.vx *= keep; c.vz *= keep;
-      // Turn the nose along the wall a little.
-      const side = Math.sign(gx * Math.cos(c.yaw) - gz * Math.sin(c.yaw)) || 1;
-      c.yawRate -= side * 0.5 * Math.min(1, -vn / 4);
+    const coarse = landDist(c.x, c.z);
+    if (coarse > 5) return hitResult;
+    if (coarse < -SC + 0.5) { // far inside (it should not happen): straight out
+      let gx = landDist(c.x + 1.2, c.z) - landDist(c.x - 1.2, c.z), gz = landDist(c.x, c.z + 1.2) - landDist(c.x, c.z - 1.2);
+      const gl = Math.hypot(gx, gz) || 1;
+      c.x += (gx / gl) * 1.5; c.z += (gz / gl) * 1.5; c.vx *= 0.5; c.vz *= 0.5;
+      return hitResult;
     }
-    const sp = Math.hypot(c.vx, c.vz);
-    if (sp > 0.1) { const k = 1 - Math.min(0.4, dt * 0.5); c.vx *= k; c.vz *= k; }
-    hitResult.hit = Math.max(0, -vn); hitResult.scrape = Math.min(1, sp / 15); hitResult.nx = gx; hitResult.nz = gz;
+    // Twice, so a hull in a corner is pushed clear of both sides.
+    for (let pass = 0; pass < 2; pass++) {
+      const s = Math.sin(c.yaw), co = Math.cos(c.yaw);
+      let deep = 0, nx = 0, nz = 0, lever = 0;
+      for (const [zc, rc] of HULL_DISCS) {
+        const n = shoreDist(c.x + s * zc, c.z + co * zc);
+        if (rc - n.d > deep && n.d < 90) { deep = rc - n.d; nx = n.nx; nz = n.nz; lever = zc; }
+      }
+      if (deep <= 0) break;
+      const push = Math.min(deep, 1.2);
+      c.x += nx * push; c.z += nz * push;
+      const turn = lever * (co * nx - s * nz);              // how far off centre the push is
+      const vn = c.vx * nx + c.vz * nz + c.yawRate * turn;  // the hull's own speed into the rock, there
+      if (vn < 0) {
+        const j = (-1.08 * vn) / (1 / CRAFT_MASS + (turn * turn) / I_YAW);
+        c.vx += (j / CRAFT_MASS) * nx; c.vz += (j / CRAFT_MASS) * nz;
+        c.yawRate = clamp(c.yawRate + (j * turn) / I_YAW, -1.6, 1.6);
+        const keep = 1 - Math.min(0.2, -vn * 0.02);
+        c.vx *= keep; c.vz *= keep;
+        hitResult.hit = Math.max(hitResult.hit, -vn);
+      }
+      const sp = Math.hypot(c.vx, c.vz);
+      if (!pass && sp > 0.1) { const k = 1 - Math.min(0.4, dt * 0.5); c.vx *= k; c.vz *= k; }
+      hitResult.scrape = Math.min(1, sp / 15); hitResult.nx = nx; hitResult.nz = nz;
+    }
     return hitResult;
   }
 
@@ -1646,7 +1729,7 @@ export function buildWorld({ sky, font = 'system-ui, sans-serif', textures = nul
 
   const course = { SAMPLES, length, step, pts, tans, rights, half, walled, wallF, curv, lineLat, at, nearest, idxOfCp, cpIdx };
   return {
-    group, course, gates, ramps, arches, solids, rampHeight, collide, bump, things, enclosure, landDist, heightAt, depthAt,
+    group, course, gates, ramps, arches, solids, rampHeight, collide, shoreDist, bump, things, enclosure, landDist, heightAt, depthAt,
     landTexture, landBounds, update,
     stats: { landTris: land.idx.length / 3, decoTris: deco.idx.length / 3, frondTris: fronds.idx.length / 3, palms: palmSpots.length, bushes: leafSpots.length },
   };
