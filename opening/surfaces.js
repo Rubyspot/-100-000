@@ -1,4 +1,8 @@
-// What the opening draws on the real room's own surfaces: the scan's golden
+// Over the real room (bare) nothing of the room itself is drawn, no ripple, no
+// marks, no light on walls and furniture (Ilia, Dec 29); only the soft shadows
+// and the glow the bill comes through. The rest is for the stand-in room.
+//
+// What the opening draws on the room's own surfaces: the scan's golden
 // ripple running out over the floor, the walls and the furniture, small rings
 // where the scan touched something, the portal's light, the soft shadows of
 // the gull and the bill, and the glow where the bill comes through the
@@ -92,6 +96,7 @@ export function createSurfaces({ parent, portal }) {
   let version = -1;
 
   let ownFloor = true; // the headset's mesh has no floor
+  let bare = false;    // the real room is seen: leave it as it is
 
   const v = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
   // Draws `positions` too, each triangle from the side it is wound for.
@@ -145,7 +150,7 @@ export function createSurfaces({ parent, portal }) {
   // Takes over what the scan knows, when that has changed.
   function sync(scan) {
     floorMesh.position.y = 0.004; // just over the quiet room's own floor, or the two fight
-    if (scan.version === version) return;
+    if (bare || scan.version === version) return;
     version = scan.version;
     for (const m of built) { group.remove(m); m.geometry.dispose(); }
     for (const m of covers) group.remove(m);
@@ -214,7 +219,7 @@ export function createSurfaces({ parent, portal }) {
   // Marks a point, unless there is one close by.
   const APART = 0.24; // metres between marks: a few, not a trail of them after a head that turns
   function mark(point, t) {
-    if (marks >= MARKS) return false;
+    if (bare || marks >= MARKS) return false;
     const { p: at, n } = point;
     for (let i = 0; i < marks; i++) {
       const dx = markA.array[i * 4] - at.x, dy = markA.array[i * 4 + 1] - at.y, dz = markA.array[i * 4 + 2] - at.z;
@@ -285,6 +290,7 @@ export function createSurfaces({ parent, portal }) {
     end() { shadowMesh.visible = shadows > 0; },
     // Where the portal is, in the room's space.
     lightFrom(center, normal) { u.from.value.copy(center); u.fromNormal.value.copy(normal); },
+    set bare(k) { bare = k; },
     // Starts the ripple at `origin`; its front runs with setWave(metres).
     startWave(origin) { u.origin.value.copy(origin); u.wave.value = 0; u.waveLevel.value = 1; },
     setWave(front, level) { u.wave.value = front; u.waveLevel.value = level; },
@@ -294,10 +300,10 @@ export function createSurfaces({ parent, portal }) {
     gather(target, k) { u.target.value.copy(target); u.gather.value = k; },
     // Nothing to draw: leaves the whole group out.
     rest() {
-      const on = u.light.value > 0.003 || u.waveLevel.value > 0.003;
+      const on = !bare && (u.light.value > 0.003 || u.waveLevel.value > 0.003);
       floorMesh.visible = on && ownFloor;
       for (const m of built) m.visible = on;
-      for (const m of covers) m.visible = u.waveLevel.value > 0.003;
+      for (const m of covers) m.visible = on && u.waveLevel.value > 0.003;
       markMesh.visible = marks > 0 && u.gather.value < 1 && u.marks.value > 0;
     },
     clear() {

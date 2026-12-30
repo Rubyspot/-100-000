@@ -155,6 +155,7 @@ export function createOpening(ctx) {
   function beginScan(f) {
     s.passthrough = !!f.session && f.session.environmentBlendMode !== 'opaque';
     quiet.visible = !s.passthrough;
+    surfaces.bare = s.passthrough;
     grab.occlude = s.passthrough; // until the portal is behind the player: the page draws hands from there
     if (!s.passthrough) {
       quiet.place(player.eye, player.ahead);

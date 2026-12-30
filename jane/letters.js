@@ -84,35 +84,50 @@ export function makeLetters() {
 
   const glyph = (ch) => font.glyphs[ch] || font.glyphs[{ '’': "'", '‘': "'", '–': '-', '—': '-' }[ch]] || null;
   const measure = (s) => { let w = 0; for (const ch of s) w += ch === ' ' ? font.space : (glyph(ch)?.w || 0) + GAP; return w; };
+  // A letter's normals, worked out once. Smooth: the bevel looks round.
+  function normals(g) {
+    if (!g.n) {
+      const one = new THREE.BufferGeometry();
+      one.setAttribute('position', new THREE.Float32BufferAttribute(g.p, 3)); one.setIndex(g.i); one.computeVertexNormals();
+      g.n = one.attributes.normal.array;
+    }
+    return g.n;
+  }
   function build(lines) {
-    const pos = [], letter = [], index = [];
-    let n = 0;
+    const put = []; // glyph, x, y: every letter is copied as it is, ready made
+    let corners = 0, faces = 0;
     half = Math.max(...lines.map(measure)) / 2 * CAP;
     lines.forEach((line, row) => {
       let x = -measure(line) / 2;
       const y = ((lines.length - 1) / 2 - row) * LINE - 0.5;
       for (const ch of line) {
         const g = ch === ' ' ? null : glyph(ch);
-        if (g && n < MAX_GLYPHS) {
-          const base = pos.length / 3;
-          for (let i = 0; i < g.p.length; i += 3) { pos.push(g.p[i] + x, g.p[i + 1] + y, g.p[i + 2]); letter.push(x + g.w / 2, y + 0.5, n, 0); }
-          for (const i of g.i) index.push(base + i);
-          n++;
-        }
+        if (g && put.length < MAX_GLYPHS) { put.push([g, x, y]); corners += g.p.length / 3; faces += g.i.length; }
         x += ch === ' ' ? font.space : (g?.w || 0) + GAP;
       }
     });
+    const pos = new Float32Array(corners * 3), normal = new Float32Array(corners * 3), letter = new Float32Array(corners * 4), index = new Uint16Array(faces);
+    let at = 0, face = 0;
+    put.forEach(([g, x, y], n) => {
+      normal.set(normals(g), at * 3);
+      for (let i = 0; i < g.i.length; i++) index[face++] = at + g.i[i];
+      for (let i = 0; i < g.p.length; i += 3, at++) {
+        pos[at * 3] = g.p[i] + x; pos[at * 3 + 1] = g.p[i + 1] + y; pos[at * 3 + 2] = g.p[i + 2];
+        letter[at * 4] = x + g.w / 2; letter[at * 4 + 1] = y + 0.5; letter[at * 4 + 2] = n;
+      }
+    });
     mesh.geometry.dispose();
-    let geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('letter', new THREE.Float32BufferAttribute(letter, 4));
-    geo.setIndex(index);
-    geo.computeVertexNormals(); // smooth: the bevel looks round
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+    geo.setAttribute('letter', new THREE.BufferAttribute(letter, 4));
+    geo.setIndex(new THREE.BufferAttribute(index, 1));
     mesh.geometry = geo;
   }
 
   const ready = fetch(new URL('./letters.json', import.meta.url)).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
-    .then((j) => { font = j; if (pending) { const p = pending; pending = null; say(p); } })
+    .then((j) => { font = j; Object.values(j.glyphs).forEach(normals); // now, not in the middle of a sentence
+      if (pending) { const p = pending; pending = null; say(p); } })
     .catch((err) => console.warn('Jane letters:', err));
 
   const hold = (lines) => 1.5 + lines.join(' ').length * 0.062;

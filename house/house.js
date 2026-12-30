@@ -84,8 +84,8 @@ vec3 quickAmbient( vec3 n ) { return max( uSH[0] + uSH[1] * n.y + uSH[2] * n.z +
 vec3 quickMirror( vec3 d, float rough ) { d.xz = vec2( uPanoTurn.x * d.x - uPanoTurn.y * d.z, uPanoTurn.y * d.x + uPanoTurn.x * d.z );
   return textureLod( uPano, vec2( atan( d.z, d.x ) * RECIPROCAL_PI2 + 0.5, asin( clamp( d.y, -1.0, 1.0 ) ) * RECIPROCAL_PI + 0.5 ), clamp( uPanoK.x + 2.0 * log2( rough + 0.02 ), 0.0, 9.5 ) ).rgb * uPanoK.y; }
 void quickLight( vec3 L, vec3 color, vec3 N, vec3 V, float a2, float k, inout vec3 dif, inout vec3 spe ) {   // Lambert + GGX with the short visibility term
-  float nl = saturate( dot( N, L ) ); vec3 h = normalize( L + V ); float nh = saturate( dot( N, h ) ), lh = saturate( dot( L, h ) ), d = nh * nh * ( a2 - 1.0 ) + 1.0; vec3 e = color * nl;
-  dif += e; spe += e * ( a2 / ( d * d * max( 0.1, lh * lh ) * k ) ); }
+  float nl = dot( N, L ), lv = 1.0 + dot( L, V ), q = max( nl + dot( N, V ), 0.0 ), d = min( q * q / max( 2.0 * lv, 1e-5 ), 1.0 ) * ( a2 - 1.0 ) + 1.0; vec3 e = color * saturate( nl );
+  dif += e; spe += e * ( a2 / ( d * d * max( 0.1, 0.5 * lv ) * k ) ); }
 `;
 const QUICK_MAIN = `
 void main() {
@@ -108,7 +108,7 @@ void main() {
   vec3 g = ( vAoP + inverseTransformDirection( nonPerturbedNormal, viewMatrix ) * 0.11 - uAOo ) / uAOs;
   float open = all( greaterThan( g, vec3( 0.0 ) ) ) && all( lessThan( g, vec3( 1.0 ) ) ) ? smoothstep( 0.18, 0.78, texture( uAO, g ).r ) : 1.0;
   vec3 shade = mix( vec3( 1.0 ), mix( vec3( 0.34, 0.25, 0.2 ), vec3( 1.0 ), open ), uAOk );
-  vec3 Rw = inverseTransformDirection( reflect( - V, normal ), viewMatrix );
+  vec3 Rw = reflect( - Vw, Nw );
   vec4 r4 = rough * vec4( -1.0, -0.0275, -0.572, 0.022 ) + vec4( 1.0, 0.0425, 1.04, -0.04 ); float a004 = min( r4.x * r4.x, exp2( -9.28 * nv ) ) * r4.x + r4.y; vec2 ab = vec2( -1.04, 1.04 ) * a004 + r4.zw;
   vec3 hemi = mix( H_GND, H_SKY, 0.5 * Nw.y + 0.5 ), mirror = quickMirror( normalize( mix( Rw, Nw, a * a ) ), rough ) + mix( H_GND, H_SKY, 0.5 * Rw.y + 0.5 ) * RECIPROCAL_PI * uPanoK.z;
   vec3 outgoingLight = base * ( dif * RECIPROCAL_PI * mix( vec3( 1.0 ), shade, 0.45 ) + ( hemi * RECIPROCAL_PI + quickAmbient( Nw ) ) * shade ) + f0 * spe + mirror * ( f0 * ab.x + ab.y ) * shade + totalEmissiveRadiance;
@@ -118,6 +118,7 @@ void main() {
 }`;
 
 const KEY = `const vec3 KEY_P = vec3( -0.75, 2.65, 0.9 ), KEY_D = normalize( vec3( 0.9, 1.4, 2.6 ) ), KEY_C = vec3( 16.0, 14.04, 12.08 );\n`;   // Jane's key light, from the viewer's side
+const oneMap = m => !!m.metalnessMap && m.metalnessMap === m.roughnessMap;
 const VERT = v => 'varying vec3 vWp;\n' + v.replace('#include <project_vertex>', '#include <project_vertex>\n\tvWp = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;');
 function occluded(m) {
   const prev = m.onBeforeCompile, key = m.customProgramCacheKey();
@@ -126,9 +127,10 @@ function occluded(m) {
     let main = QUICK_MAIN.replaceAll('vAoP', 'vWp'), head = 'uniform sampler3D uAO; uniform vec3 uAOo, uAOs; uniform float uAOk;\n' + QUICK_HEAD;
     if (m.name === 'plain') { head += 'varying vec2 vRM;\n'; main = main.replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vRM.x;').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vRM.y;'); }
     if (m.name === 'sand') { head += '#include <alphamap_pars_fragment>\n'; main = main.replace('#include <alphatest_fragment>', 'diffuseColor.a *= texture2D( alphaMap, vAlphaMapUv / 90.0 ).g;').replace(/    lit = smoothstep[^\n]*\n/, '  }\n'); }
+    if (oneMap(m)) main = main.replace('#include <metalnessmap_fragment>', 'float metalnessFactor = metalness * texelRoughness.b;'); // both are in one picture: read it once
     s.fragmentShader = head + main;
   };
-  m.customProgramCacheKey = () => key + 'house' + (m.name === 'plain' || m.name === 'sand' ? m.name : '');
+  m.customProgramCacheKey = () => key + 'house' + (m.name === 'plain' || m.name === 'sand' ? m.name : '') + (oneMap(m) ? 'one' : '');
 }
 
 function canvasTex(n, draw, srgb = true) {
@@ -168,12 +170,12 @@ const beamTime = { value: 0 };
 {
   const col = new THREE.Color(1.0, 0.76, 0.48), additive = { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, toneMapped: false };
   const mat = new THREE.ShaderMaterial({ ...additive, side: QUICK ? THREE.BackSide : THREE.DoubleSide, uniforms: { col: { value: col }, k: { value: FX ? 0.11 : QUICK ? 0.3 : 0.16 }, t: beamTime },
-    vertexShader: `varying vec2 vUv; varying vec3 vN, vV, vW;
-      void main() { vUv = uv; vec4 w = modelViewMatrix * vec4(position, 1.); vN = normalMatrix * normal; vV = -w.xyz; vW = (modelMatrix * vec4(position, 1.)).xyz; gl_Position = projectionMatrix * w; }`,
-    fragmentShader: `uniform vec3 col; uniform float k, t; varying vec2 vUv; varying vec3 vN, vV, vW;
-      void main() { float e = abs(dot(normalize(vN), normalize(vV))), d = 1. - vUv.y;                      // d: 0 at the lens, 1 at the far end
-        float haze = .82 + .18 * sin(vW.x * 5. + t * .35) * sin(vW.y * 4. - t * .25) * sin(vW.z * 5. + t * .3);
-        gl_FragColor = vec4(col * (k * e * e * haze * exp(-2.6 * d) * smoothstep(1., .55, d) * smoothstep(.0, .3, length(vV))), 1.); }` });
+    vertexShader: `uniform float t; varying float vK; varying vec3 vN, vV;
+      void main() { vec4 w = modelViewMatrix * vec4(position, 1.); vN = normalMatrix * normal; vV = -w.xyz; vec3 p = (modelMatrix * vec4(position, 1.)).xyz; gl_Position = projectionMatrix * w;
+        float d = 1. - uv.y, haze = .82 + .18 * sin(p.x * 5. + t * .35) * sin(p.y * 4. - t * .25) * sin(p.z * 5. + t * .3);      // d: 0 at the lens, 1 at the far end
+        vK = haze * exp(-2.6 * d) * smoothstep(1., .55, d); }`,
+    fragmentShader: `uniform vec3 col; uniform float k; varying float vK; varying vec3 vN, vV;
+      void main() { float e = dot(vN, vV), v = dot(vV, vV); gl_FragColor = vec4(col * (k * vK * e * e / (dot(vN, vN) * v) * smoothstep(.0, .3, sqrt(v))), 1.); }` });
   const soft = canvasTex(64, (g, n) => { const r = g.createRadialGradient(n / 2, n / 2, 0, n / 2, n / 2, n / 2); r.addColorStop(0, '#fff'); r.addColorStop(0.18, 'rgba(255,255,255,.55)'); r.addColorStop(0.5, 'rgba(255,255,255,.12)'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0, 0, n, n); });
   const glow = new THREE.SpriteMaterial({ ...additive, map: soft, color: col.clone().multiplyScalar(0.55) }), lens = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.9, 0.74), toneMapped: false, fog: false });
   const pool = new THREE.MeshBasicMaterial({ ...additive, map: soft, color: col.clone().multiplyScalar(0.2) });
@@ -181,7 +183,7 @@ const beamTime = { value: 0 };
   for (const [x, z, s] of PROJ) {
     const dir = new THREE.Vector3(0.75 * s, -0.553, 0.364 * s).normalize(), top = new THREE.Vector3(x, 2.54, z).addScaledVector(dir, 0.012);
     let L = 0.35; while (L < 6 && !solid(a.copy(top).addScaledVector(dir, L).x, a.y, a.z) && a.y > 0) L += 0.05;
-    const r0 = 0.055, g = new THREE.CylinderGeometry(r0, r0 + L * T, L, 32, 1, true); g.translate(0, -L / 2, 0);
+    const r0 = 0.055, g = new THREE.CylinderGeometry(r0, r0 + L * T, L, 32, 24, true); g.translate(0, -L / 2, 0);
     const m = new THREE.Mesh(g, mat); m.position.copy(top); m.quaternion.setFromUnitVectors(down, dir); m.renderOrder = 3; m.userData.dir = dir;
     const disc = new THREE.Mesh(new THREE.CircleGeometry(r0, 24), lens); disc.position.copy(top); disc.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
     const sp = new THREE.Sprite(glow); sp.position.copy(top).addScaledVector(dir, 0.05); sp.scale.setScalar(0.5); sp.renderOrder = 4;
@@ -277,7 +279,7 @@ function tune(root, isJane) {
     const m = o.material;
     o.castShadow = !m.transparent;
     o.receiveShadow = true;
-    for (const k of ['map', 'normalMap', 'roughnessMap', 'emissiveMap']) if (m[k]) m[k].anisotropy = Math.min(LITE ? 8 : 16, max);
+    for (const k of ['roughnessMap', 'emissiveMap', 'normalMap', 'map']) if (m[k]) m[k].anisotropy = Math.min(k === 'roughnessMap' ? 2 : 8, max); // finer roughness can't be seen
     if (m.alphaTest > 0 && !m.transparent) {
       m.alphaToCoverage = true;
       Object.assign(m, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.ZeroFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor }); // its cut-out alpha stays out of the picture: the real room would shine through
@@ -462,7 +464,7 @@ function mergePlain(root) {
     for (const [n, b] of Object.entries(o.geometry.attributes)) { const q = new Float32Array(used.length * b.itemSize); used.forEach((v, i) => { for (let k = 0; k < b.itemSize; k++) q[i * b.itemSize + k] = b.getComponent(v, k); }); g.setAttribute(n, new THREE.BufferAttribute(q, b.itemSize)); }
     g.setIndex(go.map(v => at.get(v))); o.geometry.setIndex(stay); const m = new THREE.Mesh(g, o.material); m.receiveShadow = true; m.name = 'letters'; statue.attach(m);
   });
-  if (QUICK) houseRoot.traverse(o => { if (o.isMesh && !o.material.transparent) o.renderOrder = o.material.alphaTest > 0 ? 51 : /^KB3D|Polypropylene_Blue|Carpet|WoodVeneer/.test(o.material.name) ? 2 : 1; });      // small things first, walls and floor behind them are then skipped
+  if (QUICK) houseRoot.traverse(o => { if (o.isMesh && !o.material.transparent) o.renderOrder = o.material.alphaTest > 0 ? 51 : /^KB3D|Polypropylene_Blue|Carpet|WoodVeneer/.test(o.material.name) ? 2 : /^MI_Parquet/.test(o.material.name) ? 3 : 1; });      // small things first, walls and floor behind them are then skipped
 
   jane = j.scene; tune(jane, true);
   jane.traverse((o) => { if (o.isSkinnedMesh) o.frustumCulled = false; });

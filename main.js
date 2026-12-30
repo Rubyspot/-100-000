@@ -1633,15 +1633,15 @@ function showFps() {
   g.lineWidth = 12; g.strokeStyle = '#101814'; g.strokeText(text, 160, 50); g.fillStyle = '#f2c45a'; g.fillText(text, 160, 50);
   fpsShow.tex.needsUpdate = true; fpsShow.n = 0; fpsShow.t0 = now;
 }
-const slog = { n: 0, t0: performance.now(), last: performance.now(), worst: 0 };
+const slog = { n: 0, t0: performance.now(), last: performance.now(), worst: 0, cpu: 0, from: 0 };
 function speedLog() {
   if (!TEST_LINK || !renderer.xr.isPresenting) return;
   const now = performance.now();
-  slog.worst = Math.max(slog.worst, now - slog.last); slog.last = now; slog.n++;
+  slog.worst = Math.max(slog.worst, now - slog.last); slog.last = now; slog.n++; slog.cpu += now - slog.from;
   if (now - slog.t0 < 10000) return;
   const where = raceBox.on ? 'race' : video.playing ? 'video' : state.inside ? 'house' : op.on ? 'opening ' + opening.phase : 'opening', i = renderer.info.render;
-  note(`site ${where} ${(slog.n * 1000 / (now - slog.t0)).toFixed(1)} fps, longest frame ${slog.worst.toFixed(0)} ms, draws ${i.calls} tris ${i.triangles} scale ${FB} rim ${renderer.xr.getFoveation()} rate ${renderer.xr.getSession()?.frameRate} ${renderer.xr.useMultiview(renderer.getRenderTarget()) ? 'one pass' : 'two passes'}`);
-  Object.assign(slog, { n: 0, t0: now, worst: 0 });
+  note(`site ${where} ${(slog.n * 1000 / (now - slog.t0)).toFixed(1)} fps, longest frame ${slog.worst.toFixed(0)} ms, scripts ${(slog.cpu / slog.n).toFixed(1)} ms, draws ${i.calls} tris ${i.triangles} scale ${FB} rim ${renderer.xr.getFoveation()} rate ${renderer.xr.getSession()?.frameRate} ${renderer.xr.useMultiview(renderer.getRenderTarget()) ? 'one pass' : 'two passes'}`);
+  Object.assign(slog, { n: 0, t0: now, worst: 0, cpu: 0 });
 }
 if (TEST_LINK) for (const k of ['error', 'unhandledrejection']) addEventListener(k, (e) => note('site ERROR ' + (e.message || e.reason?.stack || e.reason)));
 
@@ -1670,10 +1670,11 @@ function pageTime(time) {
   return time + clockShift;
 }
 renderer.setAnimationLoop((rawTime, frame) => {
+  slog.from = performance.now();
   const time = pageTime(rawTime);
   // The race draws its own world while it runs. If it breaks, back to the room.
   if (raceBox.on) {
-    try { raceBox.api.frame(time, frame); return; } catch (err) {
+    try { raceBox.api.frame(time, frame); speedLog(); return; } catch (err) {
       console.error('The jetski race stopped:', err);
       leaveRace(null);
     }
