@@ -159,6 +159,12 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
     const unseen = [...handMeshes.group.children, quit.root];
     for (const o of unseen) o.visible = true;
     try { await renderer.compileAsync(scene, camera); } catch { /* compiled on first use instead */ }
+    // And the one-pass versions for the headset (vendor/three.module.js, MULTIVIEW).
+    if (renderer.xr.multiview && navigator.xr && renderer.getContext().getExtension('OVR_multiview2')) {
+      renderer.xr.multiviewWarm = true;
+      try { renderer.compile(scene, camera); } catch { /* compiled on first use instead */ }
+      renderer.xr.multiviewWarm = false;
+    }
     for (const o of unseen) o.visible = false;
     if (embedded && !renderer.xr.isPresenting) {
       const size = renderer.getSize(new THREE.Vector2());

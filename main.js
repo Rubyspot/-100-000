@@ -142,6 +142,9 @@ renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
 renderer.xr.setFoveation(FFR);
 renderer.xr.setFramebufferScaleFactor(FB);
+// Both eyes in one pass (vendor/three.module.js, MULTIVIEW); the splat room
+// needs Spark, which draws eye by eye. ?mv=0 turns it off.
+renderer.xr.multiview = HOUSE && params.get('mv') !== '0';
 document.body.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -1490,7 +1493,7 @@ function enterRace() {
 function leaveRace(result, quiet = false) {
   if (!raceBox.on) return;
   raceBox.on = false;
-  renderer.xr.setFoveation(FFR);
+  renderer.xr.setFoveation(HOUSE ? pace.rim : FFR);
   raceBox.api.stop();
   if (quiet) return;
   playSong(betweenSong);
@@ -1533,6 +1536,32 @@ const sceneApi = {
 window.sceneApi = sceneApi;
 const jane = createJane(sceneApi);
 
+// ---------- speed in the headset ----------
+// The one-pass shaders differ from the flat preview's: they are compiled while
+// the start card is up, not on the first frame in the headset.
+let warmed = false;
+function warmHeadset(what, cam = camera) {
+  if (warmed || !loaded || !renderer.xr.multiview || !xrOk) return;
+  warmed = true;
+  const gl = renderer.getContext();
+  if (!gl.getExtension('OVR_multiview2')) return;
+  renderer.xr.multiviewWarm = true;
+  try { renderer.compile(what, cam); } catch (err) { console.warn('warm-up:', err); }
+  renderer.xr.multiviewWarm = false;
+}
+// When the house runs below the headset's rate, the picture gets less sharp
+// towards its rim, step by step, until it keeps up (?ffr= fixes it).
+const pace = { n: 0, t0: 0, rim: FFR };
+function keepPace() {
+  if (!HOUSE || params.has('ffr') || !renderer.xr.isPresenting || !state.inside || video.playing || raceBox.on) { pace.n = 0; return; }
+  const now = performance.now();
+  if (pace.n++ === 0) { pace.t0 = now; return; }
+  if (now - pace.t0 < 3000) return;
+  const fps = (pace.n - 1) * 1000 / (now - pace.t0), goal = renderer.xr.getSession()?.frameRate || 72;
+  pace.n = 0;
+  if (fps < goal * 0.93 && pace.rim < 1) { pace.rim = Math.min(1, pace.rim + 0.34); renderer.xr.setFoveation(pace.rim); }
+}
+
 // ---------- speed log (test links only) ----------
 // On this PC's test server the headset reports its frame rate every 10 s.
 const TEST_LINK = /trycloudflare|localhost|127\.0\.0\.1/.test(location.host);
@@ -1544,7 +1573,7 @@ function speedLog() {
   slog.worst = Math.max(slog.worst, now - slog.last); slog.last = now; slog.n++;
   if (now - slog.t0 < 10000) return;
   const where = raceBox.on ? 'race' : video.playing ? 'video' : state.inside ? 'house' : 'opening', i = renderer.info.render;
-  note(`site ${where} ${(slog.n * 1000 / (now - slog.t0)).toFixed(1)} fps, longest frame ${slog.worst.toFixed(0)} ms, draws ${i.calls} tris ${i.triangles} scale ${FB}`);
+  note(`site ${where} ${(slog.n * 1000 / (now - slog.t0)).toFixed(1)} fps, longest frame ${slog.worst.toFixed(0)} ms, draws ${i.calls} tris ${i.triangles} scale ${FB} rim ${renderer.xr.getFoveation()} rate ${renderer.xr.getSession()?.frameRate} ${renderer.xr.useMultiview(renderer.getRenderTarget()) ? 'one pass' : 'two passes'}`);
   Object.assign(slog, { n: 0, t0: now, worst: 0 });
 }
 if (TEST_LINK) for (const k of ['error', 'unhandledrejection']) addEventListener(k, (e) => note('site ERROR ' + (e.message || e.reason?.stack || e.reason)));
@@ -1657,6 +1686,7 @@ renderer.setAnimationLoop((rawTime, frame) => {
   }
   renderer.render(scene, camera);
   speedLog();
+  keepPace();
 });
 
 // Jane's first pose is in before the start (she's in the room from the
@@ -1695,6 +1725,7 @@ async function checkXr() {
     xrMode = 'immersive-vr';
     xrOk = await navigator.xr.isSessionSupported(xrMode).catch(() => false);
   }
+  warmHeadset(scene);
   const button = $('enterXr');
   button.textContent = xrOk ? 'Enter VR' : 'Preview on this screen';
   button.disabled = !loaded;
