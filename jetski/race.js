@@ -151,12 +151,22 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
     confetti = createConfetti(scene);
     streaks = O.streaks ? createStreaks(holder) : null;
     controls = createControls({ renderer, holder, rig, options: { gain: O.steer, throttleHand: O.throttle } });
-    hud = createHud({ holder, camera, font, eyeY, embedded, goal: GOAL, maxCombo: MAX_COMBO });
+    hud = createHud({ renderer, holder, camera, font, eyeY, embedded, goal: GOAL, maxCombo: MAX_COMBO });
     hud.attach(player.ski);
     holder.updateMatrixWorld(true);
     if (O.quit !== null) quit.place(holder.localToWorld(new THREE.Vector3(0, eyeY, 0)), new THREE.Vector3(0, 0, -1).transformDirection(holder.matrixWorld), { angle: O.quit });
     await handMeshes.ready;
     gulls = createGulls({ scene, world, ocean, sky, listener, billWidth: O.bill, onPickup, onMiss });
+    // The bones of hands and gulls too go to the graphics chip before the frame
+    // is drawn, not in the middle of it (see changed() in hud.js).
+    scene.traverse((o) => {
+      if (!o.isSkinnedMesh || Object.hasOwn(o.skeleton, 'update')) return;
+      const { skeleton } = o, update = skeleton.update;
+      skeleton.update = function () {
+        update.call(this);
+        if (this.boneTexture) renderer.initTexture(this.boneTexture);
+      };
+    });
     built = true;
     resetRace();
     race.state = 'off';
@@ -574,7 +584,9 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
     if (race.state === 'ready') {
       hud.gripHint(xr && !input.riding);
       if (now > race.msgUntil) {
-        if (xr && (input.handsSeen || input.device === 'hands')) hud.panel('GRAB THE BAR', 'Sit down and make a fist on a grip. The right hand is the throttle.', { size: 120 });
+        // (Hands that are lost for a moment don't change the message.)
+        if (input.handsSeen || input.device === 'hands') race.handsAt = now;
+        if (xr && now - (race.handsAt ?? -99) < 4) hud.panel('GRAB THE BAR', 'Sit down and make a fist on a grip. The right hand is the throttle.', { size: 120 });
         else if (xr) hud.panel('GRAB THE BAR', 'Sit down. Hands: fists on the grips, the right one is the throttle. Controllers: right trigger.', { size: 120 });
         else hud.panel('PRESS SPACE', 'W or ↑ go · A / D or ← → steer', { size: 120 });
       }

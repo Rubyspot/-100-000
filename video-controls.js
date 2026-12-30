@@ -1,5 +1,5 @@
 // Palm-sized controls for the 180° video: back 10 s, pause / play, close.
-// Three round gold buttons, 8.4 cm across, float in the middle in front of the
+// Three round gold buttons, 8.4 cm across, stand still in the middle in front of the
 // viewer, at 60 degrees to the floor
 // (Ilia, Dec 30: "flowing in the center like play button in the room", "not
 // vertical, 60 degrees tilt", "no need glow on them"). They are gone while the video plays: they show
@@ -321,7 +321,6 @@ export class VideoControls {
       b.bodyMat.opacity = b.faceMat.opacity = this.opacity;
       const k = b.pressT >= 0 ? Math.min(1, (t - b.pressT) / 0.22) : 1;
       const sink = Math.sin(Math.PI * k) * 0.009;
-      b.group.position.y = BTN_Y + 0.004 * Math.sin(t * 1.5 + i * 0.9); // they float
       b.group.position.z = DEPTH / 2 + 0.002 - sink;
       b.group.scale.setScalar(b.hover ? 1.06 : 1);
     });
