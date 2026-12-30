@@ -40,7 +40,7 @@ controller on it, or the trigger while pointing at it, held for 1.5 s while a
 yellow ring fills over a white one, ends the session (`?quit=95` sets the angle, `?quit=off` leaves
 it out). In the room and during the video the player's hands are drawn as
 real hands (`hands.js`: the WebXR Input Profiles generic hand meshes in
-`vendor/hands/`, MIT, posed from the tracked joints); in mixed reality the real
+`vendor/hands/`, MIT, posed from the tracked joints) as long as the headset sees them; in mixed reality the real
 hands show.
 
 - three.js + [Spark 2](https://sparkjs.dev) for splats, vendored in `vendor/` (no build step).
@@ -119,18 +119,18 @@ the headset is asked for a display refresh rate that the video's frame rate
 divides (120 Hz for 60 fps), so frames step evenly; `?hz=90` asks for another
 rate and `?hz=0` leaves it alone.
 
-While it plays, three palm-sized buttons (8.4 cm) sit low at the player's right,
+While it plays, three palm-sized buttons (8.4 cm) float upright low in front of the player,
 within reach (`video-controls.js`): back 10 s, pause / play and close, with the
-playing time and the source's tag (8K+, 8K or 4K) above them. They show
+playing time and the source's tag (8K+, 8K or 4K) under them. They show
 for the first 3 s, then hide while the video plays and come back when a hand or a
 controller is close to their frame or points at it, or while it is paused (Ilia,
-Dec 30); placed when the video starts in the middle, 0.34 m
-under the eyes and 0.29 m out, turned to face the player (Ilia, Dec 30: "in the
-center and little bit closer to viewer"; `?controls=0.34,0.29,0`).
-A press takes a quarter of a second, so a passing hand does nothing: hold a fingertip on
-a button, or point a controller (or a pinching hand) at it and hold the trigger
-(pinch) while the yellow ring fills; on a flat screen, click. Close goes back to the room
-and Jane.
+Dec 30); placed when the video starts in the middle, 0.28 m
+under the eyes and 0.42 m out (Ilia, Dec 30: "flowing in the center like play
+button in the room and perpendicular to the floor"; `?controls=0.28,0.42,0`).
+The buttons float upright and press at once: touch one with a fingertip from
+the front, or pull the trigger / pinch while pointing at it; on a flat screen,
+click. A hand that sweeps through from the side does nothing. Close goes back to
+the room and Jane.
 
 The video is Ilia's 2:36 cut with titles ("Quest.mov", Dec 30), in three
 copies:
