@@ -1,13 +1,15 @@
 // Palm-sized controls for the 180° video: back 10 s, pause / play, close.
-// Three round buttons, 8.4 cm across, stand on a dark glass plate at the
-// viewer's right, 45 degrees round from the middle of the picture, 0.4 m
-// under the eyes and 0.32 m out, turned to face them: low and to the side,
-// off the middle of the picture, where the right hand rests (Ilia, Nov 18:
-// "Move UI for video lower and on the right side 45 degrees"). They stay
-// there for the whole video (Ilia, Nov 17). Press one
-// with a fingertip (hand tracking), or point a controller or a pinching hand
-// at it and pull the trigger / pinch. The plate also shows how far the video
-// has played.
+// Three round buttons, 8.4 cm across, stand on a dark glass plate in the middle,
+// low in front of the viewer and turned up to face them, under the picture's
+// middle (Ilia, Dec 30: "buttons for video in the center and little bit closer
+// to viewer"; from Nov 18 they stood 45 degrees to the right). They stay there
+// for the whole video (Ilia, Nov 17).
+//
+// A press takes half a second (Ilia, Dec 30: "to avoid accidental press make
+// ring for half a second as other buttons"): a fingertip on the button, or the
+// trigger / pinch held while pointing at it, fills a yellow ring over a white
+// one, as on the quit button. Letting go before it is full does nothing, and
+// one hold is one press. The plate also shows how far the video has played.
 import * as THREE from 'three';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -20,6 +22,8 @@ const PLATE_W = 0.4, PLATE_H = 0.16;
 const BTN_Y = -0.004;      // button centres, plate coordinates (y up from its middle)
 const LABEL_Y = -0.063, BAR_Y = 0.056;
 const GOLD = '#f2c45a';
+const HOLD = 0.5;          // seconds a button is held before it presses
+const SEG = 48;            // segments of the ring that fills meanwhile
 
 // Additive glow that leaves alpha alone (see GLOW_BLEND in main.js).
 const GLOW = {
@@ -112,7 +116,7 @@ export class VideoControls {
   // below / ahead / angle: where the plate's middle sits in the headset,
   // metres under the eyes, metres out from them (level), and degrees round to
   // the right of the middle of the picture.
-  constructor({ scene, listener, onBack, onToggle, onClose, below = 0.4, ahead = 0.32, angle = 45 }) {
+  constructor({ scene, listener, onBack, onToggle, onClose, below = 0.34, ahead = 0.29, angle = 0 }) {
     this.actions = [onBack, onToggle, onClose];
     this.spot = { below, ahead, angle };
     // root: on while a video plays. body: the plate and buttons.
@@ -152,9 +156,19 @@ export class VideoControls {
       halo.position.z = -DEPTH / 2 + 0.001;
       halo.renderOrder = 33;
       halo.visible = false;
-      group.add(body, face, halo);
+      // The ring that fills while it is held, over a white one (quit-button.js).
+      const track = new THREE.Mesh(new THREE.RingGeometry(R + 0.002, R + 0.009, SEG), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthWrite: false, toneMapped: false }));
+      track.position.z = DEPTH / 2 + 0.001;
+      track.renderOrder = 34;
+      const ring = new THREE.Mesh(new THREE.RingGeometry(R + 0.0028, R + 0.0082, SEG, 1, Math.PI / 2, Math.PI * 2),
+        new THREE.MeshBasicMaterial({ color: 0xffc61a, transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }));
+      ring.scale.x = -1; // clockwise
+      ring.position.z = DEPTH / 2 + 0.0015;
+      ring.renderOrder = 35;
+      ring.geometry.setDrawRange(0, 0);
+      group.add(body, face, halo, track, ring);
       this.body.add(group);
-      return { group, body, face, halo, bodyMat, faceMat, pressT: -1, hover: false };
+      return { group, body, face, halo, track, ring, held: 0, bodyMat, faceMat, pressT: -1, hover: false };
     });
 
     this.click = this.makeClick();
@@ -162,7 +176,7 @@ export class VideoControls {
     this.opacity = 0;
     this.xr = true;
     this.cooldownUntil = 0;
-    this.lastTips = new Map();
+    this.armed = false; // the hand has been off the buttons since the last press
     this.now = 0;
   }
 
@@ -203,7 +217,8 @@ export class VideoControls {
     this.root.lookAt(pos);
     this.root.updateMatrixWorld(true);
     this.cooldownUntil = this.now + 0.6; // ignore the finger that just touched the play ball
-    this.lastTips.clear();
+    this.armed = false; // and one that is there already has to come off first
+    this.buttons.forEach((b) => { b.held = 0; });
   }
 
   hide() {
@@ -232,7 +247,7 @@ export class VideoControls {
     return { index: -1, distance, near };
   }
 
-  // A trigger pull, pinch or click along a ray. Returns true if it pressed a button.
+  // A click along a ray on a flat screen: presses at once. Returns true if it pressed a button.
   pressRay(ray) {
     if (!this.root.visible) return false;
     const hit = this.hitRay(ray);
@@ -264,28 +279,33 @@ export class VideoControls {
   }
 
   // fingertips: world positions of index fingertips. rayHits: results of
-  // hitRay for the pointing controllers this frame.
-  update(t, dt, { fingertips = [], rayHits = [], paused = false, time = 0, duration = 0, label = '' }) {
+  // hitRay for the pointing controllers this frame. held: button indexes that
+  // a trigger or a pinch is held on.
+  update(t, dt, { fingertips = [], rayHits = [], held = [], paused = false, time = 0, duration = 0, label = '' }) {
     this.now = t;
     if (!this.root.visible) return;
     let hover = -1;
-    // Fingertip pokes: press when a tip crosses into a button's face from the front.
+    // Held: a fingertip on a button's face or pushed into it, or a ray's trigger.
     const inv = new THREE.Matrix4().copy(this.root.matrixWorld).invert();
-    const seen = new Set();
-    fingertips.forEach((tip, k) => {
+    const on = new Set(held.filter((i) => i >= 0));
+    for (const tip of fingertips) {
       const p = tip.clone().applyMatrix4(inv);
-      seen.add(k);
       for (let i = 0; i < 3; i++) {
-        const r = Math.hypot(p.x - (i - 1) * GAP, p.y - BTN_Y);
-        if (r > HIT_R) continue;
+        if (Math.hypot(p.x - (i - 1) * GAP, p.y - BTN_Y) > HIT_R) continue;
         if (p.z < 0.07) hover = i;
-        const front = DEPTH + 0.004;
-        const prev = this.lastTips.get(k);
-        if (p.z < front && p.z > -0.05 && prev !== undefined && prev >= front) this.press(i);
+        if (p.z < DEPTH + 0.014 && p.z > -0.05) on.add(i);
       }
-      this.lastTips.set(k, p.z);
+    }
+    if (!on.size) this.armed = true;
+    // Two at once is a hand resting on the plate, not a press.
+    const now = on.size === 1 && this.armed && this.shown && t >= this.cooldownUntil ? [...on][0] : -1;
+    if (now >= 0) hover = now;
+    this.buttons.forEach((b, i) => {
+      b.held = i === now ? b.held + dt / HOLD : Math.max(0, b.held - dt * 4);
+      if (b.held >= 1) { b.held = 0; this.armed = false; this.press(i); }
+      b.ring.geometry.setDrawRange(0, 6 * Math.round(Math.min(1, b.held) * SEG));
     });
-    for (const k of [...this.lastTips.keys()]) if (!seen.has(k)) this.lastTips.delete(k);
+    if (!this.root.visible) return; // that was Close
     for (const h of rayHits) if (h.index >= 0) hover = h.index;
     this.setHover(hover);
 
@@ -294,7 +314,8 @@ export class VideoControls {
     if (this.opacity > 0.995) this.opacity = 1;
     this.plateMat.opacity = this.opacity;
     this.buttons.forEach((b) => {
-      b.bodyMat.opacity = b.faceMat.opacity = this.opacity;
+      b.bodyMat.opacity = b.faceMat.opacity = b.ring.material.opacity = this.opacity;
+      b.track.material.opacity = 0.92 * this.opacity;
       const k = b.pressT >= 0 ? Math.min(1, (t - b.pressT) / 0.22) : 1;
       const sink = Math.sin(Math.PI * k) * 0.009;
       b.group.position.z = DEPTH / 2 + 0.002 - sink;

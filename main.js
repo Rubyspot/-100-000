@@ -33,23 +33,24 @@ const num = (name, def) => {
 const USE_LOD = params.get('lod') !== '0';
 const DEBUG = params.has('debug');
 const FLY_SPEED = num('speed', 0.3); // m/s, constant
-// Untouched 8K60 HEVC master of the full 2:34 cut (tools/segment-original.sh,
+// Untouched 8K60 HEVC master of the cut with titles (Ilia, Dec 30; tools/segment-original.sh,
 // 130 Mbit/s, 2.5 GB): too big for GitHub Pages (1 GB a site), so it lives in
-// the full/ folder of the video-8k branch and streams from GitHub's raw file
-// server. Next to it, in full/light/, is the same 8K picture at 60 Mbit/s
+// the titles/ folder of the video-8k branch and streams from GitHub's raw file
+// server. Next to it, in titles/light/, is the same 8K picture at 60 Mbit/s
 // (tools/encode-8k-light.sh) for connections that can't keep up with the
 // master. The headset loads the best of the two it can ahead of time and plays
 // the one that will run without stalling (video.js). Ilia, Nov 18: "video
 // always 8k": on a connection too slow for both, the lighter one plays anyway
 // and waits for what it needs, rather than giving way to the 4K H.264 copy in
-// ./video/. That one is the headset's last resort, only for one that can't
+// ./video-titles/. That one is the headset's last resort, only for one that can't
 // decode the 8K at all (or whose decoder gives up on both), and is all a flat
 // screen or a phone needs. (The branch's root and its light/ still hold the
-// 66 s demo cut, which nothing plays any more.)
+// 66 s demo cut and its full/ the cut without titles; nothing plays them any
+// more. A new video always gets new folder names: headsets keep the old one's pieces on disk.)
 // ?video=original, light, 8k (both 8K ones) or 4k picks; ?video=<folder>/,<folder>/ lists others.
-const ORIGINAL_SRC = 'https://raw.githubusercontent.com/Rubyspot/-100-000/video-8k/full/';
+const ORIGINAL_SRC = 'https://raw.githubusercontent.com/Rubyspot/-100-000/video-8k/titles/';
 const LIGHT_SRC = `${ORIGINAL_SRC}light/`;
-const COPY_SRC = './video/';
+const COPY_SRC = './video-titles/';
 const IS_HEADSET = /OculusBrowser|Quest/i.test(navigator.userAgent);
 const VIDEO_SRC = (() => {
   const named = { original: [ORIGINAL_SRC], light: [LIGHT_SRC], '8k': [ORIGINAL_SRC, LIGHT_SRC], '4k': [COPY_SRC] };
@@ -737,6 +738,13 @@ const rayOf = (obj) => {
   return new THREE.Ray(new THREE.Vector3().setFromMatrixPosition(m), new THREE.Vector3(0, 0, -1).transformDirection(m));
 };
 
+// The same for an XR pose, and the inputs whose trigger or pinch is down now.
+const rayFrom = (pose) => {
+  const m = new THREE.Matrix4().fromArray(pose.transform.matrix).premultiply(rig.matrixWorld);
+  return new THREE.Ray(new THREE.Vector3().setFromMatrixPosition(m), new THREE.Vector3(0, 0, -1).transformDirection(m));
+};
+const selectingNow = new Set();
+
 // ---------- quit ----------
 // A way out of the whole experience at the viewer's right (Ilia, Nov 18),
 // 95 degrees round from the way the room faces, so just past the right edge
@@ -809,9 +817,9 @@ if (params.get('preload') !== '0') {
   Promise.allSettled([unlocked, splatJane?.ready]).then(() => video.preload());
 }
 // Back 10 s, pause / play and close, within reach for as long as the video
-// plays: low at the right, 45 degrees round from the middle of the picture
-// (Ilia, Nov 18). ?controls=0.4,0.32,45: how far below and out from the eyes
-// the plate's middle is (metres), and how far round to the right (degrees).
+// plays: low in the middle, each held for half a second (Ilia, Dec 30).
+// ?controls=0.34,0.29,0: how far below and out from the eyes the plate's
+// middle is (metres), and how far round to the right (degrees).
 const CONTROLS_AT = (params.get('controls') || '').split(',').map(parseFloat);
 const videoControls = new VideoControls({
   scene, listener,
@@ -861,7 +869,7 @@ function startVideo() {
       pose.position.setFromMatrixPosition(eyesInWorld().matrixWorld);
     }
     playBall.visible = false;
-    // Low at the right of the picture, which faces the way the room does,
+    // Low under the middle of the picture, which faces the way the room does,
     // measured from between the eyes (the XR camera stands a few centimetres
     // behind them, which turned 45 degrees into 51).
     videoControls.show(renderer.xr.isPresenting ? eyesInWorld() : camera, renderer.xr.isPresenting,
@@ -1704,7 +1712,12 @@ renderer.setAnimationLoop((rawTime, frame) => {
   // button (the ray is drawn while it is on one); fingertips and controllers
   // touch them.
   quitButton.show(inXr && state.running && QUIT_ANGLE !== null);
-  const rayHits = [];
+  const rayHits = [], heldOn = [];
+  // Triggers and pinches that are down, on any kind of input the headset has.
+  if (videoControls.visible && inXr && frame) for (const src of selectingNow) {
+    const pose = frame.getPose(src.targetRaySpace, renderer.xr.getReferenceSpace());
+    if (pose) heldOn.push(videoControls.hitRay(rayFrom(pose)).index);
+  }
   let quitPressed = false;
   quitPointers.length = 0;
   quitPointers.push(...fingertips);
@@ -1738,7 +1751,7 @@ renderer.setAnimationLoop((rawTime, frame) => {
   }
   if (videoControls.visible) {
     videoControls.update(t, dt, {
-      fingertips, rayHits,
+      fingertips, rayHits, held: heldOn,
       paused: video.paused, time: video.currentTime, duration: video.duration, label: video.label,
     });
   }
@@ -1822,16 +1835,16 @@ async function enterXr() {
     $('ui').hidden = true;
     // Pinch (select) with either hand replays once the sequence has finished.
     // Pinch while pointing at the ball also plays.
+    selectingNow.clear();
+    session.addEventListener('selectstart', (e) => selectingNow.add(e.inputSource));
+    session.addEventListener('selectend', (e) => selectingNow.delete(e.inputSource));
     session.addEventListener('select', (e) => {
       if (raceBox.on) return; // the race has its own controls
       const ref = renderer.xr.getReferenceSpace();
       const pose = e.frame.getPose(e.inputSource.targetRaySpace, ref);
       if (!pose) return;
-      const m = new THREE.Matrix4().fromArray(pose.transform.matrix).premultiply(rig.matrixWorld);
-      const ray = new THREE.Ray(new THREE.Vector3().setFromMatrixPosition(m),
-        new THREE.Vector3(0, 0, -1).transformDirection(m));
-      // Trigger or pinch while pointing at a video button presses it.
-      if (videoControls.visible) { videoControls.pressRay(ray); return; }
+      const ray = rayFrom(pose);
+      if (videoControls.visible) return; // the video's buttons are held (videoControls.update)
       if (!playBall.visible) return;
       playBall.getWorldPosition(ballWorld);
       if (ray.distanceSqToPoint(ballWorld) < 0.2 * 0.2) startVideo();
