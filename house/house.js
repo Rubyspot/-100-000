@@ -324,28 +324,30 @@ function spinFans(root) {
     });
   }
 }
-// ---- the shelf clock reads 4:20: its four digit quads get cells of a 7-segment atlas (blank, 0-9) ----
+// ---- the shelf clock reads 4:20, over its whole face: large enough to read from across the room ----
 function clock420(root) {
-  let o = null; root.traverse(m => { if (m.isMesh && m.material.name === 'MID_MI_00_0') o = m; });
-  if (!o) return;
-  const cv = document.createElement('canvas'); cv.width = 128 * 11; cv.height = 128; const g = cv.getContext('2d');
-  g.fillStyle = '#000'; g.fillRect(0, 0, cv.width, 128); g.fillStyle = '#fff';
-  const SEG = [0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f];          // a b c d e f g
-  const seg = (x0, k) => { const w = 100, h = 104, t = 17, x = x0 + 14, y = 12, H = h / 2;
-    const r = [[x + t, y, w - 2 * t, t], [x + w - t, y + t, t, H - t - t / 2], [x + w - t, y + H + t / 2, t, H - t - t / 2], [x + t, y + h - t, w - 2 * t, t], [x, y + H + t / 2, t, H - t - t / 2], [x, y + t, t, H - t - t / 2], [x + t, y + H - t / 2, w - 2 * t, t]];
-    r.forEach((q, i) => { if (k >> i & 1) g.fillRect(...q); }); };
-  for (let d = 0; d < 10; d++) seg(128 * (d + 1), SEG[d]);
-  const tex = new THREE.CanvasTexture(cv); tex.flipY = false; tex.colorSpace = THREE.SRGBColorSpace;
-  const geo = o.geometry.toNonIndexed(), pos = geo.attributes.position, uv = geo.attributes.uv.clone();
-  o.updateMatrixWorld(true);
-  const n = new THREE.Vector3(); const nm = geo.attributes.normal; const v = new THREE.Vector3(); for (let i = 0; i < nm.count; i++) n.add(v.fromBufferAttribute(nm, i)); n.transformDirection(o.matrixWorld);
-  const right = new THREE.Vector3(0, 1, 0).cross(n).normalize(), tris = [];
-  for (let t = 0; t < pos.count / 3; t++) { let s2 = 0; for (let j = 0; j < 3; j++) s2 += v.fromBufferAttribute(pos, t * 3 + j).applyMatrix4(o.matrixWorld).dot(right); tris.push([s2, t]); }
-  tris.sort((p1, p2) => p1[0] - p2[0]);
-  const cells = [0, 5, 3, 1];                              // ' ', '4', '2', '0'
-  tris.forEach(([, t], r) => { const c = cells[Math.min(3, r >> 1)]; for (let j = 0; j < 3; j++) { const i = t * 3 + j; uv.setXY(i, (c + (uv.getX(i) - 0.295) / 0.41) / 11, (uv.getY(i) - 0.125) / 0.75); } });
-  geo.setAttribute('uv', uv); o.geometry = geo;
-  o.material = o.material.clone(); o.material.emissiveMap = tex; o.material.needsUpdate = true;
+  let digits = null, dots = null; root.traverse(m => { if (m.isMesh && m.material.name === 'MID_MI_00_0') digits = m; if (m.isMesh && m.material.name === 'MID_MI_dot_0') dots = m; });
+  if (!digits) return;
+  // Bold digits of seven bars that touch, on black.
+  const W = 1024, H = 336, cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d');
+  g.fillStyle = '#010203'; g.fillRect(0, 0, W, H); g.fillStyle = '#d9f5ff';
+  const w = 232, h = 264, t = 58, y = (H - h) / 2, half = (h + t) / 2;
+  const bar = (x0, y0, dx, dy) => { g.beginPath(); g.roundRect(x0, y0, dx, dy, 14); g.fill(); };
+  const digit = (x, bars) => { for (const b of bars) ({ a: () => bar(x, y, w, t), b: () => bar(x + w - t, y, t, half), c: () => bar(x + w - t, y + h - half, t, half), d: () => bar(x, y + h - t, w, t), e: () => bar(x, y + h - half, t, half), f: () => bar(x, y, t, half), g: () => bar(x, y + (h - t) / 2, w, t) })[b](); };
+  digit(62, 'fgbc'); digit(446, 'abged'); digit(730, 'abcdef');
+  for (const k of [0.3, 0.7]) bar(342, y + h * k - 29, 58, 58);
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+  // The four old digits tell where the face is and which way it looks.
+  digits.updateWorldMatrix(true, false);
+  const pos = digits.geometry.attributes.position, nm = digits.geometry.attributes.normal, n = new THREE.Vector3(), v = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  for (let i = 0; i < nm.count; i++) n.add(v.fromBufferAttribute(nm, i)); n.transformDirection(digits.matrixWorld);
+  const right = up.clone().cross(n).normalize(), top = n.clone().cross(right), r = [[1e9, -1e9], [1e9, -1e9], [1e9, -1e9]];
+  for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i).applyMatrix4(digits.matrixWorld); [right, top, n].forEach((d, k) => { const s = v.dot(d); r[k][0] = Math.min(r[k][0], s); r[k][1] = Math.max(r[k][1], s); }); }
+  const wide = r[0][1] - r[0][0], high = r[1][1] - r[1][0];
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(wide * 1.33, high * 1.25), new THREE.MeshBasicMaterial({ name: 'clock', map: tex, toneMapped: false, fog: false }));
+  face.position.set(0, 0, 0).addScaledVector(right, (r[0][0] + r[0][1]) / 2 - wide * 0.1).addScaledVector(top, (r[1][0] + r[1][1]) / 2).addScaledVector(n, r[2][1] + 0.002);
+  face.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, top, n));
+  scene.add(face); digits.visible = false; if (dots) dots.visible = false;
 }
 
 // ---- face capture (AS_Face_fromvideo): Unreal's 870 face bones reduced to blend shapes by Scripts/webxr_build/face_morph.py, loaded with the scene (shapes at zero cost nothing) ----

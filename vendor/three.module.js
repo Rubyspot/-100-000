@@ -6999,6 +6999,7 @@ function WebGLProgram( renderer, cacheKey, parameters, bindingStates ) {
 		vertexShader = own( vertexShader );
 		fragmentShader = own( fragmentShader );
 		const eye = [
+			'#define MULTIVIEW',
 			'uniform mat4 mvView[2];', 'uniform vec3 mvCam[2];',
 			'#define viewMatrix mvView[gl_ViewID_OVR]', '#define cameraPosition mvCam[gl_ViewID_OVR]' ];
 		prefixVertex = [

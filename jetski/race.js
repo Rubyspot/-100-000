@@ -19,6 +19,7 @@ import { createSky, SUN_DIR, HAZE_COLOR } from './sky.js';
 import { createOcean } from './ocean.js';
 import { buildWorld, loadWorldTextures, YELLOW, RAMP_LEN } from './world.js';
 import { Craft, bumpCrafts } from './craft.js';
+import { createScan } from './scan.js';
 import { loadJetski, makeJetski, makeGloves, makeJaneRider, makeSimpleRider, SEAT, JET_BLACK } from './models.js';
 import { createWake, createSpray, createStreaks, createConfetti, createRings } from './effects.js';
 import { Sfx } from './sfx.js';
@@ -37,6 +38,9 @@ const clamp = THREE.MathUtils.clamp;
 const JANE_PINK = 0xff3f9c, JANE_WHITE = 0xf6f3ef; // her jetski
 export function createRace({ renderer, embedded = false, onExit = null, options = {} }) {
   const O = {
+    // Jane: her pace, how hard she chases (metres behind, thrust), where she
+    // waits (metres ahead, throttle), and the part of the lap after which she never does.
+    rival: { pace: 1, chase: [[-3, 1.07], [-12, 1.17], [-45, 1.38]], wait: [[18, 0.9], [36, 0.78], [65, 0.64]], sprint: 0.86 },
     autopilot: false,      // true, 'wander' or 'sloppy': rides by itself, for testing
     chase: false, map: 0,  // flat previews from behind (or 'jane': looking at her) and from above
     look: null,            // flat preview: pitch of the rider's view, radians
@@ -81,7 +85,7 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
   scene.add(sun);
 
   // Filled in by build().
-  let sky, world, ocean, course, hud, gulls, controls, sfx, spray, confetti, streaks, spark = null;
+  let sky, world, ocean, course, hud, gulls, controls, sfx, spray, confetti, streaks, spark = null, scan = null;
   const player = { craft: new Craft(), ski: null, wake: null, gloves: null };
   const jane = { craft: new Craft(), ski: null, wake: null, rider: null };
   let rings = null;
@@ -127,10 +131,11 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
     const sparkLib = await sparkP;
     if (sparkLib) {
       try {
-        spark = new sparkLib.SparkRenderer({ renderer, maxStdDev: 2.4 });
+        jane.rider = makeJaneRider(jane.ski, sparkLib.SplatMesh);
+        scan = createScan({ renderer, SparkRenderer: sparkLib.SparkRenderer, rider: jane.rider, options: { maxStdDev: 2.4 } });
+        spark = scan.spark;
         spark.blurAmount = 0.1; // Jane's scan is Postshot's anti-aliased kind (as in the room)
         scene.add(spark);
-        jane.rider = makeJaneRider(jane.ski, sparkLib.SplatMesh);
         jane.rider.ready.catch(() => { jane.rider.stand.removeFromParent(); makeSimpleRider(jane.ski); });
       } catch { spark = null; }
     }
@@ -354,16 +359,15 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
     if (Math.hypot(dx, dz) < (parked ? 26 : 9)) side = (dx * r.x + dz * r.z > 0 ? -1 : 1) * room;
     ai.side += (side - ai.side) * Math.min(1, dt * 1.5);
     let throttle = 1;
-    c.thrustScale = 0.97;
+    c.thrustScale = O.rival.pace;
     if (ai.finish !== null) throttle = 0.3;
     else {
-      // Rubber band: she waits when she gets ahead, and digs in when far behind,
-      // so the race stays close and a tidy lap beats her.
-      const gap = ai.dist - race.dist;
-      if (gap > 30) throttle = 0.72;
-      else if (gap > 12) throttle = 0.88;
-      else if (gap < -60) c.thrustScale = 1.3;
-      else if (gap < -25) c.thrustScale = 1.15;
+      // She rides to win (Ilia, Dec 29: "more competitive so it's harder to
+      // win"): pushes as soon as she is behind, eases off only when well ahead,
+      // and not at all on the last stretch.
+      const gap = ai.dist - race.dist, last = ai.dist > course.length * O.rival.sprint;
+      for (const [behind, push] of O.rival.chase) if (gap < behind) c.thrustScale = push;
+      if (!last) for (const [ahead, ease] of O.rival.wait) if (gap > ahead) throttle = ease;
     }
     return { throttle, steer: follow(c, ai, ai.side, 2.8) };
   }
@@ -427,6 +431,7 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
       if (c === pc && c.landing > 0.35 && c.landing < 1.5 && slapCool < 0) { sfx.slap(c.landing); slapCool = 0.18; }
       if (c === jc && c.landing > 0.6) { plunge.vy = -Math.min(4, c.landing * 0.8); plunge.vp = Math.min(2.6, c.landing * 0.55); }
       if (c.landing < 1.5) continue;
+      if (c === jc && racing) c.boost = Math.max(c.boost, 0.8); // off a ramp she gets her push too
       const w = ocean.heightAt(c.x, c.z, elapsed);
       sfx.splash(c.landing, c === pc ? null : _a.set(c.x, w, c.z));
       spray.burst(c.x, w + 0.1, c.z, c.landing * 1.1, c.vx * 0.6, c.vz * 0.6);
@@ -730,6 +735,7 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
     hud.fade(fadeV);
     hud.update(dt, now);
 
+    scan?.update(camera);
     if (!skipRender) {
       const tone = renderer.toneMapping, exp = renderer.toneMappingExposure;
       renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = O.exposure;
@@ -837,7 +843,7 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
     get active() { return active; },
     get state() { return race.state; },
     summary,
-    debug: { race, ai, player, jane, layout, options: O, get world() { return world; }, get gulls() { return gulls; }, get controls() { return controls; }, get hud() { return hud; }, get sfx() { return sfx; }, get engines() { return [engineP, engineJ]; }, get ocean() { return ocean; }, get sky() { return sky; }, get spark() { return spark; }, rig, holder, respawn, handMeshes, quit },
+    debug: { get scan() { return scan; }, race, ai, player, jane, layout, options: O, get world() { return world; }, get gulls() { return gulls; }, get controls() { return controls; }, get hud() { return hud; }, get sfx() { return sfx; }, get engines() { return [engineP, engineJ]; }, get ocean() { return ocean; }, get sky() { return sky; }, get spark() { return spark; }, rig, holder, respawn, handMeshes, quit },
   };
   return api;
 }
