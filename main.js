@@ -1380,6 +1380,8 @@ function update(t, dt) {
 const BUTTON_GAP = 0.19; // after a race: each this far to one side of the spot
 const buttonSpot = (offset = 0) => {
   const flat = !renderer.xr.isPresenting;
+  // (In the house a little lower, so her words stay readable above them.) letters lower
+  if (HOUSE) return new THREE.Vector3(offset, state.eye - (flat ? 0.36 : 0.38), -FLY_DIST - (flat ? 0.85 : 0.56));
   return new THREE.Vector3(offset, state.eye - (flat ? 0.12 : 0.2), -FLY_DIST - (flat ? 0.8 : 0.62));
 };
 const buttonEyes = () => new THREE.Vector3(0, state.eye, -FLY_DIST);
