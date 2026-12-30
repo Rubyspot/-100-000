@@ -1,8 +1,8 @@
 // Palm-sized controls for the 180° video: back 10 s, pause / play, close.
 // Three round gold buttons, 8.4 cm across, float in the middle in front of the
-// viewer, upright, with the soft glow of the room's play button behind them
-// (Ilia, Dec 30: "flowing in the center like play button in the room and
-// perpendicular to the floor"). They are gone while the video plays: they show
+// viewer, at 60 degrees to the floor, with the soft glow of the room's play button behind them
+// (Ilia, Dec 30: "flowing in the center like play button in the room", "not
+// vertical, 60 degrees tilt"). They are gone while the video plays: they show
 // for the first seconds, so it is known where they are, then at once whenever a
 // hand or a controller is near them or points at them, and while it is paused.
 //
@@ -26,6 +26,7 @@ const INTRO = 3, STAY = 1;  // seconds they show at the start, and after the han
 const NEAR = 0.12;         // a hand this close to the plate's frame brings them up
 const TOUCH = DEPTH + 0.014; // a fingertip this near a button's back touches it
 const GLOW_SIZE = 2.1;     // the glow's radius, in buttons
+const TILT = 60;           // degrees between the buttons and the floor (90: upright)
 const FRONT = 0.3;         // seconds: how lately a touching finger was in front of the button
 
 // Additive glow that leaves alpha alone (see GLOW_BLEND in main.js).
@@ -219,8 +220,8 @@ export class VideoControls {
     this.opacity = 0;
   }
 
-  // Put them below the eyes, `angle` degrees right of `forward`, upright and
-  // turned toward the viewer.
+  // Put them below the eyes, `angle` degrees right of `forward`, turned
+  // toward the viewer and leaning back.
   place(head, forward = null) {
     head.updateMatrixWorld(true);
     const pos = new THREE.Vector3().setFromMatrixPosition(head.matrixWorld);
@@ -232,7 +233,8 @@ export class VideoControls {
     fwd.applyAxisAngle(UP, -THREE.MathUtils.degToRad(angle));
     this.root.position.copy(pos).addScaledVector(fwd, ahead);
     this.root.position.y -= below;
-    this.root.lookAt(pos.setY(this.root.position.y)); // upright, facing them
+    this.root.lookAt(pos.setY(this.root.position.y)); // facing them,
+    this.root.rotateX(-THREE.MathUtils.degToRad(90 - TILT)); // leaning back
     this.root.updateMatrixWorld(true);
     this.wakeUntil = null; // the first seconds: counted from the first update
     this.cooldownUntil = this.now + 0.6; // ignore the finger that just touched the play ball

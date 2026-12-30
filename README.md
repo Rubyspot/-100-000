@@ -119,15 +119,15 @@ the headset is asked for a display refresh rate that the video's frame rate
 divides (120 Hz for 60 fps), so frames step evenly; `?hz=90` asks for another
 rate and `?hz=0` leaves it alone.
 
-While it plays, three palm-sized buttons (8.4 cm) float upright low in front of the player,
+While it plays, three palm-sized buttons (8.4 cm) float low in front of the player,
 within reach (`video-controls.js`): back 10 s, pause / play and close, with the
 playing time and the source's tag (8K+, 8K or 4K) under them. They show
 for the first 3 s, then hide while the video plays and come back when a hand or a
 controller is close to their frame or points at it, or while it is paused (Ilia,
 Dec 30); placed when the video starts in the middle, 0.28 m
-under the eyes and 0.42 m out (Ilia, Dec 30: "flowing in the center like play
-button in the room and perpendicular to the floor"; `?controls=0.28,0.42,0`).
-The buttons float upright and press at once: touch one with a fingertip from
+under the eyes and 0.42 m out at 60 degrees to the floor (Ilia, Dec 30: "flowing in
+the center like play button in the room", "60 degrees tilt"; `?controls=0.28,0.42,0`).
+The buttons press at once: touch one with a fingertip from
 the front, or pull the trigger / pinch while pointing at it; on a flat screen,
 click. A hand that sweeps through from the side does nothing. Close goes back to
 the room and Jane.
