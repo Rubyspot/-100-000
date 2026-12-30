@@ -4,29 +4,31 @@ This branch holds only the 8K copies of the 180° side-by-side video (8000×4000
 60 fps, HEVC), split into fragmented MP4 segments so that no file reaches
 GitHub's 100 MB limit.
 
-`full/` is the video the opening plays: Ilia's full 2:34 cut ("$100,000
-Quest.mov", Nov 18).
+`titles/` is the video the opening plays: Ilia's 2:36 cut with titles
+("Quest.mov", Dec 30).
 
-- `full/` itself is the original master, about 130 Mbit/s and 2.5 GB. The
+- `titles/` itself is the original master, about 130 Mbit/s and 2.5 GB. The
   picture is the master's own stream copied bit for bit, with no re-encode; only
   the audio was converted to AAC, because PCM can't play through Media Source
   Extensions. The video controls tag it `8K+`.
-- `full/light/` is the same picture at the same size and frame rate, re-encoded
+- `titles/light/` is the same picture at the same size and frame rate, re-encoded
   to about 60 Mbit/s (1.2 GB), for connections that can't keep up with the
   master. The controls tag it `8K`.
 
-The branch's root and its `light/` hold the same two copies of the earlier 66 s
-demo cut (Nov 17), which nothing plays any more.
+`full/` and `full/light/` hold the cut without titles (Nov 18), and the branch's
+root and its `light/` hold the same two copies of the earlier 66 s
+demo cut (Nov 17), none of which
+anything plays any more.
 
 The opening on `main` streams them from
 
-    https://raw.githubusercontent.com/Rubyspot/-100-000/video-8k/full/
-    https://raw.githubusercontent.com/Rubyspot/-100-000/video-8k/full/light/
+    https://raw.githubusercontent.com/Rubyspot/-100-000/video-8k/titles/
+    https://raw.githubusercontent.com/Rubyspot/-100-000/video-8k/titles/light/
 
 (`ORIGINAL_SRC` and `LIGHT_SRC` in `main.js`). In the headset it loads the best
 one the connection can deliver ahead of time, keeps it on disk for the next
 visit, and plays the one that will run without stalling; the 4K H.264 copy in
-`main`'s `video/` folder is the last resort (`video.js` on `main` has the rules).
+`main`'s `video-titles/` folder is the last resort (`video.js` on `main` has the rules).
 A copy whose `manifest.json` isn't there is skipped.
 
 In each folder:
