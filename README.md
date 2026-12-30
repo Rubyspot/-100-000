@@ -121,11 +121,13 @@ rate and `?hz=0` leaves it alone.
 
 While it plays, three palm-sized buttons (8.4 cm) sit low at the player's right,
 within reach (`video-controls.js`): back 10 s, pause / play and close, with the
-playing time and the source's tag (8K+, 8K or 4K) above them. They stay on the
-whole time (Ilia, Nov 17), placed when the video starts in the middle, 0.34 m
+playing time and the source's tag (8K+, 8K or 4K) above them. They show
+for the first 3 s, then hide while the video plays and come back when a hand or a
+controller is close to their frame or points at it, or while it is paused (Ilia,
+Dec 30); placed when the video starts in the middle, 0.34 m
 under the eyes and 0.29 m out, turned to face the player (Ilia, Dec 30: "in the
 center and little bit closer to viewer"; `?controls=0.34,0.29,0`).
-A press takes half a second, so a passing hand does nothing: hold a fingertip on
+A press takes a quarter of a second, so a passing hand does nothing: hold a fingertip on
 a button, or point a controller (or a pinching hand) at it and hold the trigger
 (pinch) while the yellow ring fills; on a flat screen, click. Close goes back to the room
 and Jane.

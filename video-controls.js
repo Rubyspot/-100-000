@@ -2,11 +2,14 @@
 // Three round buttons, 8.4 cm across, stand on a dark glass plate in the middle,
 // low in front of the viewer and turned up to face them, under the picture's
 // middle (Ilia, Dec 30: "buttons for video in the center and little bit closer
-// to viewer"; from Nov 18 they stood 45 degrees to the right). They stay there
-// for the whole video (Ilia, Nov 17).
+// to viewer"; from Nov 18 they stood 45 degrees to the right). They are
+// gone while the video plays (Ilia, Dec 30: "disappear while video playing, appear
+// if hand close to the frame of the buttons"): they show for the first seconds, so
+// it is known where they are, then whenever a hand or a controller is near the
+// plate or points at it, and while the video is paused.
 //
-// A press takes half a second (Ilia, Dec 30: "to avoid accidental press make
-// ring for half a second as other buttons"): a fingertip on the button, or the
+// A press takes a quarter of a second (Ilia, Dec 30: "to avoid accidental press make
+// ring", then "twice faster" than half a second): a fingertip on the button, or the
 // trigger / pinch held while pointing at it, fills a yellow ring over a white
 // one, as on the quit button. Letting go before it is full does nothing, and
 // one hold is one press. The plate also shows how far the video has played.
@@ -22,7 +25,9 @@ const PLATE_W = 0.4, PLATE_H = 0.16;
 const BTN_Y = -0.004;      // button centres, plate coordinates (y up from its middle)
 const LABEL_Y = -0.063, BAR_Y = 0.056;
 const GOLD = '#f2c45a';
-const HOLD = 0.5;          // seconds a button is held before it presses
+const INTRO = 3, STAY = 1;  // seconds they show at the start, and after the hand has left
+const NEAR = 0.12;         // a hand this close to the plate's frame brings them up
+const HOLD = 0.25;         // seconds a button is held before it presses
 const SEG = 48;            // segments of the ring that fills meanwhile
 
 // Additive glow that leaves alpha alone (see GLOW_BLEND in main.js).
@@ -216,6 +221,7 @@ export class VideoControls {
     this.root.position.y -= below;
     this.root.lookAt(pos);
     this.root.updateMatrixWorld(true);
+    this.wakeUntil = null; // the first seconds: counted from the first update
     this.cooldownUntil = this.now + 0.6; // ignore the finger that just touched the play ball
     this.armed = false; // and one that is there already has to come off first
     this.buttons.forEach((b) => { b.held = 0; });
@@ -231,6 +237,9 @@ export class VideoControls {
   get visible() { return this.root.visible; }
   get shown() { return this.root.visible && this.opacity > 0.6; }
 
+  // Keeps them up for a while (a mouse that moves, on a flat screen).
+  wake(sec = STAY + 1) { this.wakeUntil = Math.max(this.wakeUntil ?? 0, this.now + sec); }
+
   // Which button a ray (world space) points at: index or -1, and the hit distance.
   hitRay(ray) {
     if (!this.root.visible) return { index: -1, distance: Infinity, near: false };
@@ -240,11 +249,12 @@ export class VideoControls {
     const p = local.intersectPlane(plane, new THREE.Vector3());
     if (!p) return { index: -1, distance: Infinity, near: false };
     const distance = p.clone().applyMatrix4(this.root.matrixWorld).distanceTo(ray.origin);
+    const on = Math.abs(p.x) < PLATE_W / 2 && Math.abs(p.y) < PLATE_H / 2; // on the plate itself
     const near = Math.abs(p.x) < PLATE_W / 2 + 0.12 && Math.abs(p.y) < PLATE_H / 2 + 0.12;
     for (let i = 0; i < 3; i++) {
-      if (Math.hypot(p.x - (i - 1) * GAP, p.y - BTN_Y) < HIT_R) return { index: i, distance, near };
+      if (Math.hypot(p.x - (i - 1) * GAP, p.y - BTN_Y) < HIT_R) return { index: i, distance, near, on };
     }
-    return { index: -1, distance, near };
+    return { index: -1, distance, near, on };
   }
 
   // A click along a ray on a flat screen: presses at once. Returns true if it pressed a button.
@@ -280,8 +290,9 @@ export class VideoControls {
 
   // fingertips: world positions of index fingertips. rayHits: results of
   // hitRay for the pointing controllers this frame. held: button indexes that
-  // a trigger or a pinch is held on.
-  update(t, dt, { fingertips = [], rayHits = [], held = [], paused = false, time = 0, duration = 0, label = '' }) {
+  // a trigger or a pinch is held on. hands: fingertips and controllers
+  // (world positions) that bring the plate up when they come close.
+  update(t, dt, { fingertips = [], rayHits = [], held = [], hands = [], paused = false, time = 0, duration = 0, label = '' }) {
     this.now = t;
     if (!this.root.visible) return;
     let hover = -1;
@@ -296,7 +307,16 @@ export class VideoControls {
         if (p.z < DEPTH + 0.014 && p.z > -0.05) on.add(i);
       }
     }
-    if (!on.size) this.armed = true;
+    // Up or away?
+    this.wakeUntil ??= t + INTRO;
+    const close = hands.some((h) => {
+      const p = h.clone().applyMatrix4(inv);
+      return Math.abs(p.x) < PLATE_W / 2 + NEAR && p.y < PLATE_H / 2 + NEAR && p.y > -PLATE_H / 2 - 0.04 && p.z > -0.06 && p.z < 0.18; // (not from below: hands at rest)
+    });
+    if (paused || close || on.size || rayHits.some((h) => h.on)) this.wakeUntil = Math.max(this.wakeUntil, t + STAY);
+    const up = t < this.wakeUntil;
+    if (!this.shown) this.armed = false; // what brings them up doesn't press them
+    else if (!on.size) this.armed = true;
     // Two at once is a hand resting on the plate, not a press.
     const now = on.size === 1 && this.armed && this.shown && t >= this.cooldownUntil ? [...on][0] : -1;
     if (now >= 0) hover = now;
@@ -309,9 +329,10 @@ export class VideoControls {
     for (const h of rayHits) if (h.index >= 0) hover = h.index;
     this.setHover(hover);
 
-    // Fades in when the video starts.
-    this.opacity += (1 - this.opacity) * Math.min(1, dt * 8);
+    this.opacity += ((up ? 1 : 0) - this.opacity) * Math.min(1, dt * (up ? 12 : 5));
     if (this.opacity > 0.995) this.opacity = 1;
+    if (this.opacity < 0.01) this.opacity = 0;
+    this.body.visible = this.opacity > 0;
     this.plateMat.opacity = this.opacity;
     this.buttons.forEach((b) => {
       b.bodyMat.opacity = b.faceMat.opacity = b.ring.material.opacity = this.opacity;
