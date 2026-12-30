@@ -44,6 +44,8 @@ real hands (`hands.js`: the WebXR Input Profiles generic hand meshes in
 hands show.
 
 - three.js + [Spark 2](https://sparkjs.dev) for splats, vendored in `vendor/` (no build step).
+- `tools/stamp.py` puts each script's version in `index.html` (import map). Run it before a commit that
+  changes a script, so headsets don't keep the old copy (GitHub Pages allows 10 minutes).
 - `assets/room-400k.sog`: the world past the portal, Ilia's "Room splat" scan (Nov 16; Nov 18: "back
   to room splat") decimated from 4.4M to 400k splats, no SH, lifted 7 cm so its floor meets the real
   one. Jane stands right of the coffee table; the landmarks (entrance, table, desk) are at the top of

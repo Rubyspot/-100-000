@@ -1,8 +1,8 @@
 // Palm-sized controls for the 180° video: back 10 s, pause / play, close.
 // Three round gold buttons, 8.4 cm across, float in the middle in front of the
-// viewer, at 60 degrees to the floor, with the soft glow of the room's play button behind them
+// viewer, at 60 degrees to the floor
 // (Ilia, Dec 30: "flowing in the center like play button in the room", "not
-// vertical, 60 degrees tilt"). They are gone while the video plays: they show
+// vertical, 60 degrees tilt", "no need glow on them"). They are gone while the video plays: they show
 // for the first seconds, so it is known where they are, then at once whenever a
 // hand or a controller is near them or points at them, and while it is paused.
 //
@@ -25,16 +25,8 @@ const GOLD = '#f2c45a';
 const INTRO = 3, STAY = 1;  // seconds they show at the start, and after the hand has left
 const NEAR = 0.12;         // a hand this close to the plate's frame brings them up
 const TOUCH = DEPTH + 0.014; // a fingertip this near a button's back touches it
-const GLOW_SIZE = 2.1;     // the glow's radius, in buttons
 const TILT = 60;           // degrees between the buttons and the floor (90: upright)
 const FRONT = 0.3;         // seconds: how lately a touching finger was in front of the button
-
-// Additive glow that leaves alpha alone (see GLOW_BLEND in main.js).
-const GLOW = {
-  transparent: true, depthWrite: false,
-  blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
-  blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
-};
 
 function canvasTexture(w, h, draw) {
   const cv = document.createElement('canvas');
@@ -117,26 +109,6 @@ function drawPlate(g, w, h, st = {}) {
   });
 }
 
-// The glow behind a button, as on the play button (play-button.js): it breathes,
-// and a ring ripples outward.
-function glowMaterial() {
-  return new THREE.ShaderMaterial({
-    ...GLOW, fog: false, toneMapped: false,
-    uniforms: { time: { value: 0 }, level: { value: 0 }, rim: { value: 1 / GLOW_SIZE } },
-    vertexShader: `varying vec2 vPos;
-      void main() { vPos = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-    fragmentShader: `uniform float time, level, rim; varying vec2 vPos;
-      void main() {
-        float r = length(vPos);
-        float halo = exp(-max(0.0, r - rim) * 7.0) * smoothstep(rim - 0.04, rim + 0.01, r) * (0.42 + 0.12 * sin(time * 2.4));
-        float k = fract(time / 2.4), rr = rim + k * (1.0 - rim) * 0.92;
-        float ripple = smoothstep(0.035, 0.0, abs(r - rr)) * (1.0 - k) * (1.0 - k) * 0.6;
-        float g = (halo + ripple) * level * smoothstep(1.0, 0.8, r);
-        gl_FragColor = vec4(vec3(1.0, 0.76, 0.32) * g, g);
-      }`,
-  });
-}
-
 export class VideoControls {
   // onBack / onToggle / onClose are called when a button is pressed.
   // below / ahead / angle: where the plate's middle sits in the headset,
@@ -167,7 +139,6 @@ export class VideoControls {
     const bodyGeo = new THREE.CylinderGeometry(R, R * 1.04, DEPTH, 48);
     bodyGeo.rotateX(Math.PI / 2);
     const faceGeo = new THREE.CircleGeometry(R * 0.93, 48);
-    const haloGeo = new THREE.RingGeometry(R + 0.003, R + 0.016, 64);
     this.buttons = ['back', 'pause', 'close'].map((icon, i) => {
       const group = new THREE.Group();
       group.position.set((i - 1) * GAP, BTN_Y, DEPTH / 2 + 0.002);
@@ -178,16 +149,9 @@ export class VideoControls {
       const face = new THREE.Mesh(faceGeo, faceMat);
       face.position.z = DEPTH / 2 + 0.0006;
       face.renderOrder = 32;
-      const halo = new THREE.Mesh(haloGeo, new THREE.MeshBasicMaterial({ color: 0xffc860, ...GLOW }));
-      halo.position.z = -DEPTH / 2 + 0.001;
-      halo.renderOrder = 33;
-      halo.visible = false;
-      const glow = new THREE.Mesh(new THREE.PlaneGeometry(R * 2.08 * GLOW_SIZE, R * 2.08 * GLOW_SIZE), glowMaterial());
-      glow.position.z = -DEPTH / 2 - 0.001;
-      glow.renderOrder = 29;
-      group.add(glow, body, face, halo);
+      group.add(body, face);
       this.body.add(group);
-      return { group, body, face, halo, glow, frontAt: -9, bodyMat, faceMat, pressT: -1, hover: false };
+      return { group, body, face, frontAt: -9, bodyMat, faceMat, pressT: -1, hover: false };
     });
 
     this.click = this.makeClick();
@@ -298,7 +262,7 @@ export class VideoControls {
     if (this.state.hover === i) return;
     this.state.hover = i;
     this.buttons.forEach((b, j) => {
-      b.halo.visible = j === i;
+      b.hover = j === i;
       b.faceMat.color.setHex(j === i ? 0xffffff : 0xd8d8d8);
     });
   }
@@ -357,11 +321,9 @@ export class VideoControls {
       b.bodyMat.opacity = b.faceMat.opacity = this.opacity;
       const k = b.pressT >= 0 ? Math.min(1, (t - b.pressT) / 0.22) : 1;
       const sink = Math.sin(Math.PI * k) * 0.009;
-      b.glow.material.uniforms.time.value = t;
-      b.glow.material.uniforms.level.value = this.opacity * (1 + (b.halo.visible ? 0.8 : 0) + 1.6 * (1 - k));
       b.group.position.y = BTN_Y + 0.004 * Math.sin(t * 1.5 + i * 0.9); // they float
       b.group.position.z = DEPTH / 2 + 0.002 - sink;
-      b.group.scale.setScalar(b.halo.visible ? 1.06 : 1);
+      b.group.scale.setScalar(b.hover ? 1.06 : 1);
     });
 
     // Redraw the plate only when what it shows changes.
