@@ -155,7 +155,6 @@ export function createOpening(ctx) {
   function beginScan(f) {
     s.passthrough = !!f.session && f.session.environmentBlendMode !== 'opaque';
     quiet.visible = !s.passthrough;
-    surfaces.bare = s.passthrough;
     grab.occlude = s.passthrough; // until the portal is behind the player: the page draws hands from there
     if (!s.passthrough) {
       quiet.place(player.eye, player.ahead);
@@ -580,7 +579,9 @@ export function createOpening(ctx) {
     quiet.level.value = 1 - s.dim * 0.9;
     const lit = s.lit && !s.entered ? smooth((s.t - s.lit) / 0.5) : 0;
     quiet.update(dt, lit);
-    surfaces.light = lit; // that room has it in its own materials
+    // The portal's light on walls and furniture is for the stand-in room only: on
+    // the real ones it looked like yellow highlights that never went (Ilia, Dec 29).
+    surfaces.light = s.passthrough ? 0 : lit;
     surfaces.lightFrom(roomPoint(portal.uniforms.center.value, _a), _b.copy(portal.uniforms.normal.value).transformDirection(roomInv));
     bill.lamp.glow.value = lit * clamp(1.6 - 0.45 * bill.root.position.distanceTo(portal.place.center), 0.15, 1);
     if (s.lit) portal.update(s.t, dt, f.pixel ?? pixel(f));
