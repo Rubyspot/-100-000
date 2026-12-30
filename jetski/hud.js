@@ -42,7 +42,13 @@ const flat = (map, extra = {}) => new THREE.MeshBasicMaterial({ map, transparent
 export const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
 export const clock = (t) => { const m = Math.floor(t / 60), s = t - m * 60; return `${m}:${s < 10 ? '0' : ''}${s.toFixed(1)}`; };
 
-export function createHud({ holder, camera, font, eyeY, embedded = false, goal = 100000, maxCombo = 10 }) {
+export function createHud({ renderer, holder, camera, font, eyeY, embedded = false, goal = 100000, maxCombo = 10 }) {
+  // What was just drawn on goes to the graphics chip before the frame is drawn
+  // (update): sent in the middle of it, as three.js does when it gets to the
+  // panel, it breaks the frame in two, and on a headset's chip what is drawn
+  // after the break, these panels and the buttons, can flicker.
+  const fresh = new Set();
+  const changed = (tex) => { tex.needsUpdate = true; fresh.add(tex); };
   const F = (weight, px) => `${weight} ${px}px ${font}`;
   // Text with a fat outline, like a sticker.
   const sticker = (g, text, x, y, px, fill, { stroke = C.plum, width = px * 0.18, weight = 700, align = 'center', maxWidth, shadow = null } = {}) => {
@@ -104,7 +110,7 @@ export function createHud({ holder, camera, font, eyeY, embedded = false, goal =
     pill(g, 40, 278, 560, 10, 'rgba(255,255,255,.16)');
     const dot = (u, col, r) => { g.beginPath(); g.arc(40 + 560 * Math.max(0, Math.min(1, u)), 283, r, 0, Math.PI * 2); g.fillStyle = col; g.fill(); g.lineWidth = 3; g.strokeStyle = C.plum; g.stroke(); };
     dot(i.janeLap || 0, C.pink, 9); dot(i.lap || 0, C.yellow, 11);
-    dash.tex.needsUpdate = true;
+    changed(dash.tex);
   }
   drawDash({ money: 0 });
 
@@ -126,7 +132,7 @@ export function createHud({ holder, camera, font, eyeY, embedded = false, goal =
     const px = size || (text.length <= 3 ? 250 : text.length <= 8 ? 170 : 118);
     sticker(g, text, 512, sub ? 150 : 192, px, color, { width: px * 0.16, shadow: color === C.pink ? C.yellow : C.pink, maxWidth: 980 });
     if (sub) sticker(g, sub, 512, 318, 52, C.cream, { width: 12, weight: 600, maxWidth: 980 });
-    panel.tex.needsUpdate = true;
+    changed(panel.tex);
     panelPop = 0;
   }
 
@@ -162,7 +168,7 @@ export function createHud({ holder, camera, font, eyeY, embedded = false, goal =
     }
     const lh = 60, y0 = 40 + (h - 96) / 2 - ((lines.length - 1) * lh) / 2 + 6;
     lines.slice(0, 3).forEach((l, n) => g.fillText(l, w / 2, y0 + n * lh, max));
-    bubble.tex.needsUpdate = true;
+    changed(bubble.tex);
     if (!bubbleMesh.visible) bubbleMesh.position.y = eyeY - (panelMesh.visible ? 0.27 : 0.02);
     bubbleMesh.visible = true; bubbleUntil = now + seconds; bubblePop = 0;
   }
@@ -181,7 +187,7 @@ export function createHud({ holder, camera, font, eyeY, embedded = false, goal =
     const g = p.c.ctx;
     g.clearRect(0, 0, p.c.w, p.c.h);
     sticker(g, text, 192, 66, 84, color, { width: 14, maxWidth: 370 });
-    p.c.tex.needsUpdate = true;
+    changed(p.c.tex);
     p.t = 0; p.x = (Math.random() - 0.5) * 0.28;
     p.m.visible = true;
   }
@@ -215,7 +221,7 @@ export function createHud({ holder, camera, font, eyeY, embedded = false, goal =
     }
     g.font = F(600, 36); g.textAlign = 'center'; g.fillStyle = C.cream;
     g.fillText(r.line, w / 2, 560, 880);
-    board.tex.needsUpdate = true;
+    changed(board.tex);
   }
 
   function makeButton(label, bg, fg, icon) {
@@ -233,7 +239,7 @@ export function createHud({ holder, camera, font, eyeY, embedded = false, goal =
     }
     g.font = F(700, 38); g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = fg;
     g.fillText(label, 128, 186, 190);
-    c.tex.needsUpdate = true;
+    changed(c.tex);
     const mesh = new THREE.Mesh(new THREE.CircleGeometry(0.075, 40), flat(c.tex));
     mesh.renderOrder = 34; mesh.visible = false;
     holder.add(mesh);
@@ -361,6 +367,8 @@ export function createHud({ holder, camera, font, eyeY, embedded = false, goal =
       const pulse = 1 + 0.18 * Math.sin(now * 5);
       for (const m of hints) if (m.visible) m.scale.setScalar(pulse);
       hintMat.opacity = 0.6 + 0.35 * Math.sin(now * 5);
+      for (const tex of fresh) renderer.initTexture(tex);
+      fresh.clear();
     },
   };
 }
