@@ -324,30 +324,39 @@ function spinFans(root) {
     });
   }
 }
-// ---- the shelf clock reads 4:20, over its whole face: large enough to read from across the room ----
+// ---- the shelf clock reads 4:20: the clock's own digits (Animated_clocks T_00, T_02, T_04) at their own
+// size and place, but as real shapes instead of pictures, so their edges stay sharp from any distance ----
 function clock420(root) {
   let digits = null, dots = null; root.traverse(m => { if (m.isMesh && m.material.name === 'MID_MI_00_0') digits = m; if (m.isMesh && m.material.name === 'MID_MI_dot_0') dots = m; });
-  if (!digits) return;
-  // Bold digits of seven bars that touch, on black.
-  const W = 1024, H = 336, cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d');
-  g.fillStyle = '#010203'; g.fillRect(0, 0, W, H); g.fillStyle = '#d9f5ff';
-  const w = 232, h = 264, t = 58, y = (H - h) / 2, half = (h + t) / 2;
-  const bar = (x0, y0, dx, dy) => { g.beginPath(); g.roundRect(x0, y0, dx, dy, 14); g.fill(); };
-  const digit = (x, bars) => { for (const b of bars) ({ a: () => bar(x, y, w, t), b: () => bar(x + w - t, y, t, half), c: () => bar(x + w - t, y + h - half, t, half), d: () => bar(x, y + h - t, w, t), e: () => bar(x, y + h - half, t, half), f: () => bar(x, y, t, half), g: () => bar(x, y + (h - t) / 2, w, t) })[b](); };
-  digit(62, 'fgbc'); digit(446, 'abged'); digit(730, 'abcdef');
-  for (const k of [0.3, 0.7]) bar(342, y + h * k - 29, 58, 58);
-  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
-  // The four old digits tell where the face is and which way it looks.
-  digits.updateWorldMatrix(true, false);
-  const pos = digits.geometry.attributes.position, nm = digits.geometry.attributes.normal, n = new THREE.Vector3(), v = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-  for (let i = 0; i < nm.count; i++) n.add(v.fromBufferAttribute(nm, i)); n.transformDirection(digits.matrixWorld);
-  const right = up.clone().cross(n).normalize(), top = n.clone().cross(right), r = [[1e9, -1e9], [1e9, -1e9], [1e9, -1e9]];
-  for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i).applyMatrix4(digits.matrixWorld); [right, top, n].forEach((d, k) => { const s = v.dot(d); r[k][0] = Math.min(r[k][0], s); r[k][1] = Math.max(r[k][1], s); }); }
-  const wide = r[0][1] - r[0][0], high = r[1][1] - r[1][0];
-  const face = new THREE.Mesh(new THREE.PlaneGeometry(wide * 1.33, high * 1.25), new THREE.MeshBasicMaterial({ name: 'clock', map: tex, toneMapped: false, fog: false }));
-  face.position.set(0, 0, 0).addScaledVector(right, (r[0][0] + r[0][1]) / 2 - wide * 0.1).addScaledVector(top, (r[1][0] + r[1][1]) / 2).addScaledVector(n, r[2][1] + 0.002);
-  face.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, top, n));
-  scene.add(face); digits.visible = false; if (dots) dots.visible = false;
+  if (!digits || !dots) return;
+  // Bars measured in the clock's 512 pixel pictures.
+  const lie = y => [[191, y], [210, y - 19], [303, y - 19], [322, y], [303, y + 19], [210, y + 19]];
+  const stand = (x, y0, y1) => [[x, y0], [x + 19, y0 + 19], [x + 19, y1 - 19], [x, y1], [x - 19, y1 - 19], [x - 19, y0 + 19]];
+  const box = y => [[244, y - 12], [268, y - 12], [268, y + 12], [244, y + 12]];
+  const bars = { a: lie(105), g: lie(255), d: lie(405), f: stand(183, 111, 249), b: stand(328, 111, 249), e: stand(183, 261, 399), c: stand(328, 261, 399) };
+  const shapes = { 4: 'fgbc', 2: 'abged', 0: 'abcdef' }, out = [], tint = [], v = new THREE.Vector3();
+  // One picture's corners in the room, from the points and picture coordinates of its square.
+  const squares = m => {
+    m.updateWorldMatrix(true, false); const p = m.geometry.attributes.position, t = m.geometry.attributes.uv, all = [];
+    for (let i = 0; i + 3 < p.count; i += 4) {
+      const q = [0, 1, 2, 3].map(k => ({ u: t.getX(i + k), v: t.getY(i + k), p: new THREE.Vector3().fromBufferAttribute(p, i + k).applyMatrix4(m.matrixWorld) }));
+      const at = (u, w) => q.reduce((a, b) => Math.hypot(b.u - u, b.v - w) < Math.hypot(a.u - u, a.v - w) ? b : a);
+      const o = at(0, 0), r = at(1, 0), b = at(0, 1);
+      all.push({ o, x: r.p.clone().sub(o.p).divideScalar(r.u - o.u), y: b.p.clone().sub(o.p).divideScalar(b.v - o.v) });
+    }
+    return all;
+  };
+  const put = (sq, poly, color) => {
+    const n = sq.y.clone().cross(sq.x).normalize().multiplyScalar(0.0006);
+    const pts = poly.map(([x, y]) => sq.o.p.clone().addScaledVector(sq.x, x / 512 - sq.o.u).addScaledVector(sq.y, y / 512 - sq.o.v).add(n));
+    for (let k = 1; k + 1 < pts.length; k++) for (const p of [pts[0], pts[k + 1], pts[k]]) { out.push(p.x, p.y, p.z); tint.push(color.r, color.g, color.b); }
+  };
+  const row = squares(digits), along = row[0].x; row.sort((a, b) => a.o.p.dot(along) - b.o.p.dot(along));
+  [null, 4, 2, 0].forEach((d, i) => { if (d !== null) for (const b of shapes[d]) put(row[i], bars[b], digits.material.emissive); });
+  for (const y of [215, 298]) put(squares(dots)[0], box(y), dots.material.emissive);
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(out, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(tint, 3));
+  scene.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ name: 'clock', vertexColors: true, fog: false })));
+  digits.visible = dots.visible = false;
 }
 
 // ---- face capture (AS_Face_fromvideo): Unreal's 870 face bones reduced to blend shapes by Scripts/webxr_build/face_morph.py, loaded with the scene (shapes at zero cost nothing) ----
