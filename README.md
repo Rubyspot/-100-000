@@ -1,5 +1,11 @@
 # $100,000 – opening
 
+**Dec 29, 2026:** the world past the portal is now Jane's house (`house/`), real
+geometry with her MetaHuman in it; `?world=room` brings the splat room back.
+`house/house.js` is generated from the house test page, so change it there.
+Jane's words are in `jane/persona.js`; `jane/voice/lines.json` names the sound
+file of each line.
+
 WebXR opening of the "$100,000" experience: mixed reality, "Seagulls Love Too"
 starts, a portal opens 1.05 m straight ahead of the player (every time, however
 the session before ended) onto the room's entrance, and a seagull glides out of it and

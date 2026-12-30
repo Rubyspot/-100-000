@@ -206,6 +206,7 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
     if (!force && elapsed - race.barkAt < 6) return false;
     race.barkAt = elapsed;
     hud.say(text, elapsed);
+    dispatchEvent(new CustomEvent('scene:race-says', { detail: text })); // her voice (jane/voice.js)
     return true;
   }
   const pick = (list) => list[(Math.random() * list.length) | 0];
@@ -422,7 +423,7 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
         if (race.airPeak > 0.8 && racing) {
           pc.boost = Math.max(pc.boost, 0.7 + Math.min(1.1, race.airPeak - 0.8));
           sfx.boost();
-          bark(pick(race.airPeak > 1.3 ? ['Whoa! Big air!', 'You can fly?!'] : ['Nice jump!', 'Stuck the landing!']));
+          bark(pick(race.airPeak > 1.3 ? ['Whoa! Big air!', 'You can fly?!'] : ['Woo! Nice jump!', 'Stuck the landing!']));
         }
         race.airPeak = 0;
       }
@@ -556,9 +557,10 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
         else if (xr) hud.panel('GRAB THE BAR', 'Sit down. Hands: fists on the grips, the right one is the throttle. Controllers: right trigger.', { size: 120 });
         else hud.panel('PRESS SPACE', 'W or ↑ go · A / D or ← → steer', { size: 120 });
       }
-      if (!race.greeted && now - race.readyAt > 1.2) { race.greeted = true; bark('Follow the gulls and grab the cash!', true); }
+      if (!race.greeted && now - race.readyAt > 1.2) { race.greeted = true; bark('One lap around the island. Follow the trail of bills the seagulls drop.', true); }
       if ((input.engaged || O.autopilot) && calibrated && now - race.readyAt > 0.6) {
         race.state = 'countdown'; race.countdown = 3; race.lastBeep = 4;
+        dispatchEvent(new CustomEvent('scene:race-says', { detail: 'Three, two, one… let’s get crispy!' }));
         hud.gripHint(false);
         if (O.music) sfx.restartMusic();
       }
@@ -614,7 +616,7 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
         race.msgUntil = now + 0.3;
       }
       else if (now > race.msgUntil) hud.panel('');
-      if (!race.lastCanal && race.dist > course.cpIdx[22] * course.step) { race.lastCanal = true; bark('Last canal! Stay in the flow!', true); }
+      if (!race.lastCanal && race.dist > course.cpIdx[22] * course.step) { race.lastCanal = true; bark('Last stretch! Go go go!', true); }
       if (race.dist >= course.length) {
         race.finish = race.clock; race.state = 'done'; race.doneAt = now;
         const won = ai.finish === null, s = gulls.state, rich = s.money >= GOAL;
