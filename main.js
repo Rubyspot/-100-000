@@ -427,7 +427,7 @@ const JANE_AFTER = poseList('after', [])[0];
 let house = null;
 const houseReady = !HOUSE ? null : createHouse({
   renderer, camera, rig,
-  onProgress: (k) => { statusEl.textContent = `Loading Jane's house ${Math.round(k * 100)}%`; },
+  onProgress: (k) => { statusEl.textContent = `Loading Jane's house ${Math.min(100, Math.round(k * 100))}%`; },
 }).then((h) => {
   house = h;
   h.root.traverse((o) => { for (const m of [o.material].flat()) if (m && !m.stencilWrite) maskToPortal(m); });
