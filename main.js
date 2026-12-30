@@ -1457,6 +1457,16 @@ const buttonSpot = (offset = 0) => {
   if (HOUSE) return new THREE.Vector3(offset, state.eye - (flat ? 0.36 : 0.38), -FLY_DIST - (flat ? 0.85 : 0.56));
   return new THREE.Vector3(offset, state.eye - (flat ? 0.12 : 0.2), -FLY_DIST - (flat ? 0.8 : 0.62));
 };
+// The play button before the video stands to the left, as far from the guest as
+// the middle spot, clear of Jane's words (Ilia, Dec 30: "a little bit on the left
+// so it's not covering titles").
+const PLAY_LEFT = THREE.MathUtils.degToRad(num('playleft', 26));
+const playSpot = () => {
+  const p = buttonSpot();
+  if (!HOUSE) return p;
+  const out = -FLY_DIST - p.z, a = renderer.xr.isPresenting ? PLAY_LEFT : PLAY_LEFT * 0.7;
+  return p.set(-Math.sin(a) * out, p.y, -FLY_DIST - Math.cos(a) * out);
+};
 const buttonEyes = () => new THREE.Vector3(0, state.eye, -FLY_DIST);
 
 // at: where it stands (world position), e.g. beside the toy jetski after a
@@ -1480,7 +1490,7 @@ function showPlayBall(on = true, at = null, now = false) {
   playBall.position.copy(playBallBase());
   playButton.face(anchor.localToWorld(buttonEyes()));
 }
-const playBallBase = () => playBall.userData.base || buttonSpot();
+const playBallBase = () => playBall.userData.base || playSpot();
 
 // Jane's last pose is coming up: so does the play button.
 function onJaneLastPose() {
@@ -1712,11 +1722,14 @@ renderer.setAnimationLoop((rawTime, frame) => {
   // button (the ray is drawn while it is on one); fingertips and controllers
   // touch them.
   quitButton.show(inXr && state.running && QUIT_ANGLE !== null);
-  const rayHits = [], heldOn = [];
+  const rayHits = [], heldOn = [], nearHands = [...fingertips];
   // Triggers and pinches that are down, on any kind of input the headset has.
   if (videoControls.visible && inXr && frame) for (const src of selectingNow) {
     const pose = frame.getPose(src.targetRaySpace, renderer.xr.getReferenceSpace());
-    if (pose) heldOn.push(videoControls.hitRay(rayFrom(pose)).index);
+    if (!pose) continue;
+    const hit = videoControls.hitRay(rayFrom(pose));
+    heldOn.push(hit.index);
+    if (hit.near) rayHits.push(hit);
   }
   let quitPressed = false;
   quitPointers.length = 0;
@@ -1736,7 +1749,7 @@ renderer.setAnimationLoop((rawTime, frame) => {
     }
     if (videoControls.visible) {
       const hit = videoControls.hitRay(ray);
-      rayHits.push(hit);
+      rayHits.push(hit); nearHands.push(ray.origin);
       if (hit.near && videoControls.shown) reach = hit.distance;
     }
     if (quitButton.visible) {
@@ -1751,7 +1764,7 @@ renderer.setAnimationLoop((rawTime, frame) => {
   }
   if (videoControls.visible) {
     videoControls.update(t, dt, {
-      fingertips, rayHits, held: heldOn,
+      fingertips, rayHits, held: heldOn, hands: nearHands,
       paused: video.paused, time: video.currentTime, duration: video.duration, label: video.label,
     });
   }
@@ -1888,12 +1901,13 @@ $('replay').addEventListener('click', () => {
   camera.position.set(0, 1.6, 0);
   startSequence();
 });
+renderer.domElement.addEventListener('pointermove', () => { if (!renderer.xr.isPresenting && videoControls.visible) videoControls.wake(); });
 renderer.domElement.addEventListener('click', (e) => {
   if (renderer.xr.isPresenting || raceBox.on) return;
   const ndc = new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   const rc = new THREE.Raycaster();
   rc.setFromCamera(ndc, camera);
-  if (videoControls.visible) { videoControls.pressRay(rc.ray); return; }
+  if (videoControls.visible) { if (videoControls.shown) videoControls.pressRay(rc.ray); else videoControls.wake(3); return; }
   if (playBall.visible && rc.intersectObjects(playButton.hits, false).length) startVideo();
 });
 window.__startVideo = startVideo;
