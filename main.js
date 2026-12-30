@@ -1566,6 +1566,24 @@ function keepPace() {
 // On this PC's test server the headset reports its frame rate every 10 s.
 const TEST_LINK = /trycloudflare|localhost|127\.0\.0\.1/.test(location.host);
 const note = (s) => { if (TEST_LINK) fetch('probe?' + encodeURIComponent(s)).catch(() => {}); };
+const SHOW_FPS = params.has('fps') ? params.get('fps') !== '0' : TEST_LINK;
+const fpsShow = { n: 0, t0: performance.now(), g: null, tex: null };
+if (SHOW_FPS && !DEBUG) {
+  // Only outlined digits above the line of sight: no plate behind them.
+  const cv = document.createElement('canvas'); cv.width = 320; cv.height = 96;
+  fpsShow.g = cv.getContext('2d'); fpsShow.tex = new THREE.CanvasTexture(cv); fpsShow.tex.colorSpace = THREE.SRGBColorSpace;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.06), new THREE.MeshBasicMaterial({ map: fpsShow.tex, transparent: true, depthTest: false, depthWrite: false, alphaTest: 0.05, toneMapped: false }));
+  m.position.set(0, 0.47, -1); m.lookAt(0, 0, 0); m.renderOrder = 21; camera.add(m);
+}
+function showFps() {
+  if (!fpsShow.g) return;
+  const now = performance.now(); fpsShow.n++;
+  if (now - fpsShow.t0 < 500) return;
+  const g = fpsShow.g, text = `${Math.round(fpsShow.n * 1000 / (now - fpsShow.t0))} fps`;
+  g.clearRect(0, 0, 320, 96); g.font = '700 64px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+  g.lineWidth = 12; g.strokeStyle = '#101814'; g.strokeText(text, 160, 50); g.fillStyle = '#f2c45a'; g.fillText(text, 160, 50);
+  fpsShow.tex.needsUpdate = true; fpsShow.n = 0; fpsShow.t0 = now;
+}
 const slog = { n: 0, t0: performance.now(), last: performance.now(), worst: 0 };
 function speedLog() {
   if (!TEST_LINK || !renderer.xr.isPresenting) return;
@@ -1686,6 +1704,7 @@ renderer.setAnimationLoop((rawTime, frame) => {
   }
   renderer.render(scene, camera);
   speedLog();
+  showFps();
   keepPace();
 });
 
