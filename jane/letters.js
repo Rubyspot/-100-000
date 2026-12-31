@@ -5,12 +5,13 @@
 //
 //   const letters = makeLetters();
 //   letters.say(text) -> seconds the whole text stays up; it comes in phrases
+//   letters.say(text, starts, ends)   // the same, each phrase as its first word is spoken
 //   letters.update(t, janePosition, headPosition) every frame; letters.clear()
 import * as THREE from 'three';
 
 const CAP = 0.085;        // height of a capital, metres
 const LINE = 1.42;        // line distance, in capitals
-const WIDE = 13.2;        // longest line, in capitals (about 1.1 m)
+const WIDE = 14.8;        // longest line, in capitals (about 1.25 m)
 const GAP = 0.05;         // extra room between letters, in capitals
 const IN_FRONT = 1;       // metres from Jane towards the guest
 const WAIST = 1.02;       // height of the middle of the text
@@ -19,20 +20,41 @@ const MAX_GLYPHS = 64;
 const DESK = { x0: -0.9, x1: 1.3, z0: -1.75, z1: -0.84 };
 
 // Phrases of at most two lines, broken after a sentence or a comma if possible.
-export function phrases(text, measure, wide = WIDE) {
+// Names that belong together never part (Ilia, Dec 30: "don't cut Crispy and J").
+// Every phrase knows how many words came before it (.from).
+const TOGETHER = [['Crispy J', 'Crispy\u00a0J'], ['you’re ready', 'you’re\u00a0ready']];
+export function phrases(text, measure, wide = WIDE, starts = null) {
+  for (const [a, b] of TOGETHER) text = text.replaceAll(a, b);
+  const words = text.trim().split(/[ \n]+/), before = [0];
+  for (const w of words) before.push(before.at(-1) + w.split('\u00a0').length);
+  const width = (a, b) => measure(words.slice(a, b).join(' '));
+  // How good it is to break in front of word i: after a comma best, never after a small word that leads to the next.
+  const cost = (i) => (/[.!?…,]$/.test(words[i - 1]) ? -5 : /^(a|an|the|my|your|of|to|for|in|on|and|or|i|i’m|it’s|we’re|that’s|you|little|one|had|never|hundred|music|you’re|whenever|first|still|hop|floating|dear|thank|come|officially)$/i.test(words[i - 1]) ? 7 : 0)
+    - (/^(and|but|for|to|on|in|that|what|whenever|just|or)$/i.test(words[i]) ? 3 : 0);
+  const best = (a, b, worth) => { let at = a + 1, low = Infinity; for (let i = a + 1; i < b; i++) { const c = worth(i) + cost(i); if (c < low) { low = c; at = i; } } return at; };
+  const uneven = (a, b) => (i) => Math.abs(width(a, i) - width(i, b)) * 0.8;
+  // One line, or two that fit, or null when it needs more than one phrase.
+  const card = (a, b) => {
+    if (b - a < 2 && width(a, b) > wide) return null;
+    if (width(a, b) <= wide * 0.93) return [words.slice(a, b).join(' ')];
+    const i = best(a, b, (k) => uneven(a, b)(k) + (width(a, k) > wide || width(k, b) > wide ? 1e3 : 0));
+    return width(a, i) <= wide && width(i, b) <= wide ? [words.slice(a, i).join(' '), words.slice(i, b).join(' ')] : null;
+  };
+  // Sentences; very short ones share a phrase, unless she pauses between them.
+  const parts = []; let from = 0;
+  words.forEach((w, i) => { if (/[.!?…]$/.test(w) || i === words.length - 1) { parts.push([from, i + 1]); from = i + 1; } });
+  for (let i = 0; i + 1 < parts.length;) {
+    const [a, m] = parts[i], b = parts[i + 1][1], pause = starts ? starts[before[m]] - starts[before[m - 1]] : 0;
+    if (Math.min(width(a, m), width(m, b)) < 6.5 && pause < 1.1 && card(a, b)) parts.splice(i, 2, [a, b]); else i++;
+  }
   const out = [];
-  let lines = [''];
-  const flush = () => { if (lines[0]) out.push(lines); lines = ['']; };
-  const words = text.trim().split(/\s+/);
-  words.forEach((word, i) => {
-    const line = lines[lines.length - 1], next = line ? `${line} ${word}` : word;
-    if (line && measure(next) > wide) {
-      if (lines.length === 2) { flush(); lines[0] = word; } else lines.push(word);
-    } else lines[lines.length - 1] = next;
-    const rest = words.slice(i + 1).join(' ');
-    if (/[.!?…]$/.test(word) && measure(lines.join(' ')) > 6 && measure(rest) > 6) flush();
-  });
-  flush();
+  const put = (a, b) => {
+    const lines = card(a, b) || (b - a < 2 ? [words[a]] : null); // (one long word stands alone)
+    if (lines) { lines.from = before[a]; out.push(lines); return; }
+    // As few phrases as possible: both sides should fit a card.
+    const i = best(a, b, (k) => uneven(a, b)(k) * 0.35 + (card(a, k) ? 0 : 60) + (card(k, b) ? 0 : 60)); put(a, i); put(i, b);
+  };
+  for (const [a, b] of parts) put(a, b);
   return out;
 }
 
@@ -83,7 +105,8 @@ export function makeLetters() {
   mesh.scale.setScalar(CAP);
 
   const glyph = (ch) => font.glyphs[ch] || font.glyphs[{ '’': "'", '‘': "'", '–': '-', '—': '-' }[ch]] || null;
-  const measure = (s) => { let w = 0; for (const ch of s) w += ch === ' ' ? font.space : (glyph(ch)?.w || 0) + GAP; return w; };
+  const blank = (ch) => ch === ' ' || ch === '\u00a0';
+  const measure = (s) => { let w = 0; for (const ch of s) w += blank(ch) ? font.space : (glyph(ch)?.w || 0) + GAP; return w; };
   // A letter's normals, worked out once. Smooth: the bevel looks round.
   function normals(g) {
     if (!g.n) {
@@ -101,9 +124,9 @@ export function makeLetters() {
       let x = -measure(line) / 2;
       const y = ((lines.length - 1) / 2 - row) * LINE - 0.5;
       for (const ch of line) {
-        const g = ch === ' ' ? null : glyph(ch);
+        const g = blank(ch) ? null : glyph(ch);
         if (g && put.length < MAX_GLYPHS) { put.push([g, x, y]); corners += g.p.length / 3; faces += g.i.length; }
-        x += ch === ' ' ? font.space : (g?.w || 0) + GAP;
+        x += blank(ch) ? font.space : (g?.w || 0) + GAP;
       }
     });
     const pos = new Float32Array(corners * 3), normal = new Float32Array(corners * 3), letter = new Float32Array(corners * 4), index = new Uint16Array(faces);
@@ -127,24 +150,33 @@ export function makeLetters() {
 
   const ready = fetch(new URL('./letters.json', import.meta.url)).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
     .then((j) => { font = j; Object.values(j.glyphs).forEach(normals); // now, not in the middle of a sentence
-      if (pending) { const p = pending; pending = null; say(p); } })
+      if (pending) { const p = pending; pending = null; say(...p); } })
     .catch((err) => console.warn('Jane letters:', err));
 
   const hold = (lines) => 1.5 + lines.join(' ').length * 0.062;
-  function say(text) {
-    if (!font) { pending = text; return 1.5 + text.length * 0.075; }
-    queue = phrases(text, measure).map((lines) => ({ lines, sec: hold(lines) }));
+  function say(text, starts = null, ends = 0) {
+    if (!font) { pending = [text, starts, ends]; return ends || 1.5 + text.length * 0.075; }
     endsAt = 0;
+    if (starts) { // a phrase shows a touch before its first word; the last one stays until her next line, or a moment longer
+      const cards = phrases(text, measure, WIDE, starts), at = cards.map((lines) => Math.max(0, (starts[lines.from] ?? 0) - 0.12));
+      queue = cards.map((lines, i) => ({ lines, at: at[i], sec: (i + 1 < cards.length ? at[i + 1] : Math.max(ends, at[i] + hold(lines)) + 1.2) - at[i] }));
+      saidAt = -1;
+      return ends;
+    }
+    queue = phrases(text, measure).map((lines) => ({ lines, sec: hold(lines) }));
     return queue.reduce((s, q) => s + q.sec, 0);
   }
   function clear() { queue = []; pending = null; endsAt = Math.min(endsAt, now + 0.2); }
 
   const to = new THREE.Vector3(), want = new THREE.Vector3();
-  let startedAt = 0;
-  function update(t, jane, head) {
+  let startedAt = 0, saidAt = -1;
+  // over: something small in front of the words (the toy jetski): they rise just enough to be read above it.
+  // beside: the play button on the left: they step to the right of it.
+  function update(t, jane, head, over = null, beside = null) {
     now = t;
     if (t >= endsAt) {
-      const q = queue.shift();
+      if (saidAt < 0) saidAt = t;
+      const q = queue[0]?.at > t - saidAt + 1e-3 ? null : queue.shift();
       if (q) { build(q.lines); startedAt = t; endsAt = t + q.sec; } else endsAt = 0;
       shown = !!q;
     }
@@ -159,7 +191,19 @@ export function makeLetters() {
     if (far > 0.01) to.divideScalar(far); else to.set(0, 0, 1);
     want.copy(jane).addScaledVector(to, Math.max(0.3, Math.min(IN_FRONT, far - 0.75)));
     want.y = WAIST;
+    if (over) {
+      const near = Math.hypot(over.x - head.x, over.z - head.z), away = Math.hypot(want.x - head.x, want.z - head.z);
+      if (near > 0.2 && near < away) want.y = Math.min(1.3, Math.max(want.y, head.y + (over.y + 0.1 - head.y) * away / near + 0.13));
+    }
     const yaw = Math.atan2(head.x - want.x, head.z - want.z);
+    if (beside) {
+      const near = Math.hypot(beside.x - head.x, beside.z - head.z), k = near > 0.2 ? Math.hypot(want.x - head.x, want.z - head.z) / near : 0;
+      if (k > 1 && head.y + (beside.y + 0.12 - head.y) * k > want.y - 0.14) { // only when it would hide some of them
+        const c = Math.cos(yaw), s = Math.sin(yaw), at = (head.x + (beside.x - head.x) * k - want.x) * c - (head.z + (beside.z - head.z) * k - want.z) * s;
+        const step = at < 0 ? Math.min(0.5, Math.max(0, at + 0.115 * k + half)) : 0;
+        want.x += c * step; want.z -= s * step;
+      }
+    }
     let inside = 0;
     for (let k = -1; k <= 1; k += 0.25) {
       const x = want.x + Math.cos(yaw) * half * k, z = want.z - Math.sin(yaw) * half * k;

@@ -442,6 +442,7 @@ const houseJane = {
   position: () => HOUSE_JANE.clone(),
   chain: () => house.jane.chain(), hide: () => house.jane.hide(), appear: () => house.jane.appear(),
   talk: (on, level) => house?.jane.talk(on, level), gesture: (name) => house?.jane.gesture(name),
+  say: (text, clock) => house?.jane.say(text, clock), quiet: () => house?.jane.quiet(), look: (at) => house?.jane.look(at),
   update() {},
 };
 const splatJane = params.get('jane') === 'off' ? null : HOUSE ? houseJane : createSplatJane({
@@ -1607,6 +1608,9 @@ const sceneApi = {
   buttonSpot(offset = 0) {
     return { position: anchor.localToWorld(buttonSpot(offset)), eyes: anchor.localToWorld(buttonEyes()), gap: BUTTON_GAP };
   },
+  // Where the play button before the video comes up.
+  playAt() { return anchor.localToWorld(playSpot()); },
+  playUp: () => playBall.visible,
   // Where the player stands after the flight, in world space: feet position
   // and horizontal forward direction (along the flight).
   arrivalPose() {
