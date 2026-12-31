@@ -36,13 +36,14 @@ The light is a sunset, as in the first builds (`sky.js`): a peach horizon, a ros
 blue zenith with clouds lit pink from below, and a low sun ahead and to the left of the start straight.
 Far things fade into the colour of the sky low over the horizon in their direction.
 
-The water (`ocean.js`) is open sea, the way the first build drew it: a swell you ride over, a deep body
-colour in the wave faces turned toward you, the sky mirrored in the faces turned away (rock and trees
-instead of sky inside the canals), a road of sun glitter toward the low sun, light glowing through
-the crests, whitecaps, foam along the shore. Its colour comes from the depth: pale sand and dark sea grass
-show through the shallows off the beaches, the lagoon runs turquoise to teal, and the open sea is deep
-blue. Cliffs throw their shadows on it. Swell calms down in the canals, the same on the GPU and in the
-physics.
+The water (`ocean.js`) is clear and turquoise, after Ilia's reference (makinami.komm64.com, looked at and not
+copied): you see into the wave faces turned toward you, thin crests light up from behind, milky streaks of
+air drift under the surface, the ripples throw a moving net of sunlight on the sand in the shallows, and
+lace of foam stays where a crest has broken. Its patterns come from wave maths (`../tools/water_maps.py`
+makes `assets/water/`): a wind-sea spectrum for the ripples, sunlight traced through them for the net.
+Deep water is blue-green and dark in the troughs, cliffs throw their shadows on it, and the canals mirror
+rock and trees instead of sky. The swell the jetskis ride is the one from before, the same on the GPU and
+in the physics, and it calms down in the canals. `?water=classic` shows the sea before this one.
 
 ## Controls (hands first, one hand is enough)
 

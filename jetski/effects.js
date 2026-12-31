@@ -4,6 +4,8 @@
 // and the finish.
 import * as THREE from 'three';
 
+const lace = (ocean) => ocean.lace ?? 'b'; // the channel of its detail map that holds foam
+
 export function createWake(scene, ocean) {
   const N = 60;
   const pts = Array.from({ length: N }, () => ({ x: 0, z: 0, age: 99, rx: 1, rz: 0, v: 0, spread: 1 }));
@@ -26,12 +28,17 @@ export function createWake(scene, ocean) {
       varying vec2 vUv; varying vec2 vW;
       void main() {
         float across = abs(vUv.x * 2.0 - 1.0);
-        float n = texture2D(detailMap, vW / 5.0 + time * 0.01).b * 0.7 + texture2D(detailMap, vW / 1.9 - time * 0.02).b * 0.6;
+        float n = texture2D(detailMap, vW / 5.0 + time * 0.01).${lace(ocean)} * 0.7 + texture2D(detailMap, vW / 1.9 - time * 0.02).${lace(ocean)} * 0.6;
         // Churned water down the middle, two thin lines at the outer edges.
         float centre = (1.0 - smoothstep(0.0, 0.45, across)) * (0.35 + n);
         float lines = exp(-pow((across - 0.85) / 0.08, 2.0)) * (0.3 + n);
         float a = clamp((centre * 0.75 + lines * 0.6) * vUv.y, 0.0, 1.0);
-        gl_FragColor = vec4(foamColor * (0.55 + 0.45 * sunColor), a * 0.9);
+${ocean.lace ? /* glsl */`
+        // Thick foam is white; where it thins out, lace with milky turquoise water between.
+        float body = smoothstep(0.05, 0.75, a), web = smoothstep(1.0 - body, 1.75 - body * 0.8, n * 0.77) * (0.7 + 0.3 * n);
+        gl_FragColor = vec4(mix(vec3(0.05, 0.42, 0.42), foamColor * (0.55 + 0.45 * sunColor), web), max(web, body * 0.5) * 0.92);`
+      : /* glsl */`
+        gl_FragColor = vec4(foamColor * (0.55 + 0.45 * sunColor), a * 0.9);`}
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
@@ -105,7 +112,7 @@ export function createRings(scene, ocean) {
     fragmentShader: /* glsl */`
       uniform sampler2D detailMap; uniform vec3 sunColor; varying vec2 vUv; varying vec2 vW;
       void main() {
-        float n = texture2D(detailMap, vW / 3.1).b * 0.75 + texture2D(detailMap, vW / 1.3).b * 0.6;
+        float n = texture2D(detailMap, vW / 3.1).${lace(ocean)} * 0.75 + texture2D(detailMap, vW / 1.3).${lace(ocean)} * 0.6;
         float edge = exp(-pow((vUv.x - 0.86) / 0.075, 2.0)) * (0.45 + n);
         float middle = (1.0 - smoothstep(0.1, 0.85, vUv.x)) * smoothstep(0.35, 1.0, n + vUv.y * 0.45) * 0.8;
         float a = clamp((edge + middle) * vUv.y, 0.0, 1.0);

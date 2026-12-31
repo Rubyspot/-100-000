@@ -16,7 +16,7 @@
 //   race.frame(time, xrFrame);   // every frame while it runs (draws too)
 import * as THREE from 'three';
 import { createSky, SUN_DIR, HAZE_COLOR } from './sky.js';
-import { createOcean } from './ocean.js';
+import { createOcean, loadWaterTextures } from './ocean.js';
 import { buildWorld, loadWorldTextures, YELLOW, RAMP_LEN } from './world.js';
 import { Craft, bumpCrafts } from './craft.js';
 import { createScan } from './scan.js';
@@ -41,6 +41,7 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
     // Jane: her pace, how hard she chases (metres behind, thrust), where she
     // waits (metres ahead, throttle), and the part of the lap after which she never does.
     rival: { pace: 1, chase: [[-3, 1.07], [-12, 1.17], [-45, 1.38]], wait: [[18, 0.9], [36, 0.78], [65, 0.64]], sprint: 0.86 },
+    water: null,           // 'classic': the sea before the turquoise one
     autopilot: false,      // true, 'wander' or 'sloppy': rides by itself, for testing
     chase: false, map: 0,  // flat previews from behind (or 'jane': looking at her) and from above
     look: null,            // flat preview: pitch of the rider's view, radians
@@ -109,11 +110,12 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
   const ready = (async () => {
     const fontP = loadFonts();
     const sparkP = O.splat ? import('@sparkjsdev/spark').catch(() => null) : Promise.resolve(null);
-    const [font, , , textures] = await Promise.all([fontP, loadJetski(), loadGullAssets(), loadWorldTextures()]);
+    const oceanP = O.water === 'classic' ? import('./ocean-classic.js') : null; // the sea before, to compare
+    const [font, , , textures, water, classic] = await Promise.all([fontP, loadJetski(), loadGullAssets(), loadWorldTextures(), oceanP ? null : loadWaterTextures(), oceanP]);
     sky = createSky(renderer);
     world = buildWorld({ sky, font, textures });
     course = world.course;
-    ocean = createOcean({ sky, landTexture: world.landTexture, landBounds: world.landBounds, landDist: world.landDist });
+    ocean = (classic?.createOcean ?? createOcean)({ sky, textures: water, landTexture: world.landTexture, landBounds: world.landBounds, landDist: world.landDist });
     scene.add(sky.dome, world.group, ocean.mesh);
     scene.environment = sky.env;
 
