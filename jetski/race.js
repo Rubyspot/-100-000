@@ -41,7 +41,7 @@ export function createRace({ renderer, embedded = false, onExit = null, options 
     // Jane: her pace, how hard she chases (metres behind, thrust), where she
     // waits (metres ahead, throttle), and the part of the lap after which she never does.
     rival: { pace: 1, chase: [[-3, 1.07], [-12, 1.17], [-45, 1.38]], wait: [[18, 0.9], [36, 0.78], [65, 0.64]], sprint: 0.86 },
-    water: null,           // 'classic': the sea before the turquoise one
+    water: null,           // 'classic': the sea before the glassy one
     autopilot: false,      // true, 'wander' or 'sloppy': rides by itself, for testing
     chase: false, map: 0,  // flat previews from behind (or 'jane': looking at her) and from above
     look: null,            // flat preview: pitch of the rider's view, radians

@@ -1,5 +1,5 @@
 """The race's water pictures, computed: python tools/water_maps.py jetski/assets/water
-ripples.png  RG surface slope (0.5 = flat, full scale = SLOPE), B height, of a wind sea 24 m across
+ripples.png  RG surface slope (0.5 = flat, full scale = SLOPE), B height, of a wind sea 12 m across, its crests drawn up sharp
 foam.png     R sunlight the ripples focus on the sand, G foam lace, B milky streaks of air in the water
 Everything tiles. G and B are spread evenly over 0..1, so a threshold is the share they cover."""
 import sys
@@ -8,8 +8,8 @@ from PIL import Image
 from scipy.ndimage import gaussian_filter, map_coordinates
 from scipy.stats import rankdata
 
-N, L, WIND, HEAD = 512, 24.0, 7.0, np.radians(25)  # HEAD: the big swell's heading in ocean.js
-SLOPE = 0.6
+N, L, WIND, HEAD = 512, 12.0, 4.0, np.radians(25)  # HEAD: the big swell's heading in ocean.js
+SLOPE = 0.8
 rng = np.random.default_rng(12)
 k1 = np.fft.fftfreq(N, L / N) * 2 * np.pi
 kx, kz = np.meshgrid(k1, k1); k = np.hypot(kx, kz); k[0, 0] = 1
@@ -28,16 +28,23 @@ def noise(scale, stretch=1.0): return gaussian_filter(rng.normal(size=(N, N)), (
 def warp(a, dx, dy): y, x = np.mgrid[:N, :N]; return map_coordinates(a, [y + dy, x + dx], order=1, mode='grid-wrap')
 unit = lambda a: (a - a.mean()) / a.std()
 
-h = field(0.12, 9.0); sx, sz = real(1j * kx * h), real(1j * kz * h)
-g = 0.15 / np.sqrt((sx ** 2 + sz ** 2).mean() / 2)
-print('slope, rms per axis 0.15; clipped', (np.abs(sx * g) > SLOPE).mean())
-save('ripples.png', sx * g / SLOPE / 2 + 0.5, sz * g / SLOPE / 2 + 0.5, even(real(h)))
+# Ripples: the water is also moved toward the crests, as real waves do, so
+# crests come out narrow and troughs wide and smooth, like glass.
+h = field(0.22, 6.0, 3.0); rms = lambda a, b: np.sqrt((a ** 2 + b ** 2).mean() / 2)
+h *= 0.17 / rms(real(1j * kx * h), real(1j * kz * h))
+dx, dz = (real(1j * q / k * h) * 1.25 * N / L for q in (kx, kz)); up = real(h)
+ex, ez = np.zeros((N, N)), np.zeros((N, N))
+for _ in range(12): ex, ez = 0.5 * ex + 0.5 * warp(dx, -ex, -ez), 0.5 * ez + 0.5 * warp(dz, -ex, -ez)
+up = gaussian_filter(warp(up, -ex, -ez), 0.7, mode='wrap')
+sx = (np.roll(up, -1, 1) - np.roll(up, 1, 1)) * N / L / 2; sz = (np.roll(up, -1, 0) - np.roll(up, 1, 0)) * N / L / 2
+print('slope per axis', sx.std(), sz.std(), 'clipped', (np.maximum(abs(sx), abs(sz)) > SLOPE).mean(), 'crests sharper than troughs:', ((up - up.mean()) ** 3).mean() / up.std() ** 3)
+save('ripples.png', sx / SLOPE / 2 + 0.5, sz / SLOPE / 2 + 0.5, even(up))
 
 # Sunlight bent at each point of the surface lands somewhere on the sand.
-c = field(1.1, 7.0, 0.6); cx, cz = real(1j * kx * c), real(1j * kz * c)
+c = field(0.55, 3.5, 0.6); cx, cz = real(1j * kx * c), real(1j * kz * c)
 M = 4; y, x = np.mgrid[:N * M, :N * M] / M
 up = lambda a: map_coordinates(a, [y, x], order=1, mode='grid-wrap')
-g = 0.13 / np.sqrt((cx ** 2 + cz ** 2).mean() / 2); d = 0.25 * 4.2 * N / L  # bend, over 4.2 m of water, in pixels
+g = 0.13 / np.sqrt((cx ** 2 + cz ** 2).mean() / 2); d = 0.25 * 4.2 * N / 24  # bend, over 4.2 m of water, in pixels
 hx, hy = (x - up(cx) * g * d) % N, (y - up(cz) * g * d) % N
 light = np.histogram2d(hy.ravel(), hx.ravel(), bins=N, range=[[0, N], [0, N]])[0] / M ** 2
 light = gaussian_filter(light, 0.8, mode='wrap')

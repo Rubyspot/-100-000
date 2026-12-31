@@ -34,9 +34,9 @@ export function createWake(scene, ocean) {
         float lines = exp(-pow((across - 0.85) / 0.08, 2.0)) * (0.3 + n);
         float a = clamp((centre * 0.75 + lines * 0.6) * vUv.y, 0.0, 1.0);
 ${ocean.lace ? /* glsl */`
-        // Thick foam is white; where it thins out, lace with milky turquoise water between.
+        // Thick foam is white; where it thins out, lace with milky green water between.
         float body = smoothstep(0.05, 0.75, a), web = smoothstep(1.0 - body, 1.75 - body * 0.8, n * 0.77) * (0.7 + 0.3 * n);
-        gl_FragColor = vec4(mix(vec3(0.05, 0.42, 0.42), foamColor * (0.55 + 0.45 * sunColor), web), max(web, body * 0.5) * 0.92);`
+        gl_FragColor = vec4(mix(vec3(0.05, 0.20, 0.19), foamColor * (0.55 + 0.45 * sunColor), web), max(web, body * 0.5) * 0.92);`
       : /* glsl */`
         gl_FragColor = vec4(foamColor * (0.55 + 0.45 * sunColor), a * 0.9);`}
         #include <tonemapping_fragment>

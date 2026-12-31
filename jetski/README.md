@@ -36,14 +36,15 @@ The light is a sunset, as in the first builds (`sky.js`): a peach horizon, a ros
 blue zenith with clouds lit pink from below, and a low sun ahead and to the left of the start straight.
 Far things fade into the colour of the sky low over the horizon in their direction.
 
-The water (`ocean.js`) is clear and turquoise, after Ilia's reference (makinami.komm64.com, looked at and not
-copied): you see into the wave faces turned toward you, thin crests light up from behind, milky streaks of
-air drift under the surface, the ripples throw a moving net of sunlight on the sand in the shallows, and
-lace of foam stays where a crest has broken. Its patterns come from wave maths (`../tools/water_maps.py`
-makes `assets/water/`): a wind-sea spectrum for the ripples, sunlight traced through them for the net.
-Deep water is blue-green and dark in the troughs, cliffs throw their shadows on it, and the canals mirror
-rock and trees instead of sky. The swell the jetskis ride is the one from before, the same on the GPU and
-in the physics, and it calms down in the canals. `?water=classic` shows the sea before this one.
+The water (`ocean.js`) is a dark green, glassy sea, after Ilia's reference (the kayak game Last Light in the
+guide on ashutoshai.com; matched from its pictures, nothing copied): crisp ripples mirror the sunset, the
+low sun lays a white road on them, and between the mirrors you look down into the water, paler where it is
+thin or shallow, with sand and a moving net of sunlight off the beaches. Foam is thin lace where a crest
+has broken. The patterns come from wave maths (`../tools/water_maps.py` makes `assets/water/`): a wind-sea
+spectrum with its crests drawn up sharp for the ripples, sunlight traced through waves for the net. Cliffs
+throw their shadows on it, and the canals mirror rock and trees instead of sky. The swell the jetskis ride
+is the one from before, the same on the GPU and in the physics, and it calms down in the canals.
+`?water=classic` shows the sea before this one.
 
 ## Controls (hands first, one hand is enough)
 

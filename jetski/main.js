@@ -9,7 +9,7 @@
 // ?riser=0.12, ?steer=1.3 (how strongly the hands steer), ?throttle=any (either
 // hand is the throttle), ?bill=0.9 (width of a bill, metres), ?fb=0.9 (headset
 // resolution scale), ?music=0, ?vignette=0, ?heave=0, ?jane=simple (no scan),
-// ?water=classic (the sea before the turquoise one).
+// ?water=classic (the sea before the glassy one).
 import * as THREE from 'three';
 import { createRace } from './race.js';
 
