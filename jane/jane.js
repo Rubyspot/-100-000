@@ -98,7 +98,7 @@ export function createJane(api) {
     // Back from a ride: the video can be played again from right beside it.
     if (st.phase === 'back') showVideoBall();
   }
-  // The play ball: beside the toy jetski when that is up (on its left, Jane
+  // The play button: beside the toy jetski when that is up (on its left, Jane
   // stands to the right), otherwise at its own spot ahead of the guest. With
   // the opening's button spot the jetski stays where it is and the ball takes
   // the place one gap to the left of the spot's middle (after a race), or two
@@ -150,11 +150,13 @@ export function createJane(api) {
   // ---------- conversation ----------
 
   let sayFor = 0; // how long the 3D words of her last line stay up, seconds
-  function say(text, who = 'jane') {
+  // act: { pre, dur, words } of a line with a performance of its own (house.js):
+  // its words come up as she says them.
+  function say(text, who = 'jane', act = null) {
     if (!text) return;
     st.history.push(`${who === 'jane' ? 'Jane' : 'Guest'}: ${text}`);
     if (st.history.length > 24) st.history.shift();
-    if (letters && who === 'jane') sayFor = letters.say(text);
+    if (letters && who === 'jane') sayFor = letters.say(text, act && act.words.map((s) => s + act.pre), act && act.pre + act.dur);
     else caption.userData.set(who === 'jane' ? text : null, who === 'user' ? text : undefined);
   }
 
@@ -219,13 +221,19 @@ export function createJane(api) {
 
   // Scripted fallback: the same beats, spoken with the browser voice.
   let scriptTimer = 0;
+  const GAP = 0.18; // breath between two of her lines, seconds
+  // What she glances at when a line points to it: the button she speaks about.
+  const pointedAt = () => (jetskiBtn.visible ? jetskiBtn.position : api.playAt?.() || null);
   function speak(line, then) {
-    say(line);
+    // Lips, face, hands and body made for this very line, on the voice's clock when it plays.
+    body?.look?.(pointedAt());
+    const act = body?.say?.(line, VOICE && voice.has(line) ? () => voice.time : null) || null;
+    say(line, 'jane', act);
     st.talking = true;
     st.quietAt = Infinity;
     // Where the browser has no voice the speech ends at once: the caption
     // still stays up long enough to read before the next line.
-    const readBy = performance.now() + 1200 + line.length * 45;
+    const readBy = act ? 0 : performance.now() + 1200 + line.length * 45;
     let finished = false;
     const done = () => {
       if (finished) return;
@@ -238,12 +246,12 @@ export function createJane(api) {
     };
     if (!VOICE && letters) { // silent: she "talks" for as long as her words are up
       clearTimeout(scriptTimer);
-      scriptTimer = setTimeout(done, sayFor * 1000);
+      scriptTimer = setTimeout(done, (act ? act.pre + act.dur : sayFor) * 1000);
       return;
     }
     if (voice.has(line)) {
       if ('speechSynthesis' in window) speechSynthesis.cancel();
-      voice.play(line, { at: mouth.copy(root.position).setY(1.6), onEnd: done });
+      voice.play(line, { at: mouth.copy(root.position).setY(1.6), onEnd: done, after: act ? act.pre : 0 });
       clearTimeout(scriptTimer);
       scriptTimer = setTimeout(() => { if (st.talking) done(); }, 6000 + line.length * 110);
       return;
@@ -278,9 +286,10 @@ export function createJane(api) {
       // phase that began without it.
       if (i === lines.length - 1) showJetski();
       const { text, gesture, mood } = lines[i++];
-      if (gesture) { avatar.gesture(gesture, st.t); body?.gesture(gesture); }
+      if (gesture) avatar.gesture(gesture, st.t);
       if (mood) avatar.setMood(mood);
-      speak(text, () => setTimeout(next, 450));
+      speak(text, () => setTimeout(next, GAP * 1000));
+      if (gesture) body?.gesture(gesture); // (only for a line without its own performance)
     };
     next();
   }
@@ -290,6 +299,7 @@ export function createJane(api) {
     scriptRun++;
     clearTimeout(scriptTimer);
     voice.stop();
+    body?.quiet?.();
     letters?.clear();
     if ('speechSynthesis' in window) speechSynthesis.cancel();
     st.talking = false;
@@ -297,8 +307,9 @@ export function createJane(api) {
   // Something short outside the script: she never talks over herself.
   function remark({ text, gesture }) {
     if (st.talking || st.conv || MODE !== 'scripted') return false;
-    if (gesture) { avatar.gesture(gesture, st.t); body?.gesture(gesture); }
+    if (gesture) avatar.gesture(gesture, st.t);
     speak(text);
+    if (gesture) body?.gesture(gesture);
     return true;
   }
   const next = { waiting: 0, touched: 0 };
@@ -317,7 +328,7 @@ export function createJane(api) {
     place();
     // Back from the video or from a ride, the toy jetski is there at once,
     // before she says a word (Ilia, Nov 18: "make jetski appear immediately
-    // right after come back from video"); after a ride the play ball stands
+    // right after come back from video"); after a ride the play button stands
     // beside it.
     if (phase === 'after' || phase === 'back') showJetski();
     root.visible = true;
@@ -428,7 +439,7 @@ export function createJane(api) {
     avatar.update(t, dt);
     caption.lookAt(head);
     caption.userData.update(t);
-    if (letters && root.visible) letters.update(t, root.position, head);
+    if (letters && root.visible) letters.update(t, root.position, head, jetskiBtn.visible ? jetskiBtn.position : null, st.phase === 'welcome' && api.playUp?.() ? api.playAt() : null);
 
     if (jetskiBtn.visible) jetskiBtn.userData.update(t, head, renderer, frame, api.rig);
   }

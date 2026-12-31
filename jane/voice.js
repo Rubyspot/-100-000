@@ -5,6 +5,7 @@
 //   const voice = createVoice(listener);        // the scene's THREE.AudioListener
 //   voice.load();                               // fetches the files ahead of time
 //   if (voice.has(text)) voice.play(text, { onEnd, at });  // at: world position she speaks from
+//   voice.time                                  // seconds of the line played so far (below 0: about to start)
 //   voice.level                                 // how loud she is right now, 0..1, for her mouth
 import * as THREE from 'three';
 
@@ -19,7 +20,7 @@ export function createVoice(listener) {
   gain.gain.value = 1.25;
   gain.connect(analyser);
   const samples = new Uint8Array(analyser.fftSize);
-  let source = null, level = 0;
+  let source = null, level = 0, startsAt = Infinity;
 
   const ready = fetch(base + 'lines.json').then((r) => (r.ok ? r.json() : {})).catch(() => ({})).then((map) => {
     for (const [text, file] of Object.entries(map)) files.set(keyOf(text), file);
@@ -42,8 +43,10 @@ export function createVoice(listener) {
     if (s) { s.onended = null; try { s.stop(); } catch { /* not started */ } s.disconnect(); }
   }
   // at: where her mouth is in the world; without it the voice is in the head (the race).
-  async function play(text, { at = null, onEnd } = {}) {
+  // after: seconds of silence first, while she draws breath and lifts a hand.
+  async function play(text, { at = null, onEnd, after = 0 } = {}) {
     stop();
+    startsAt = Infinity;
     const mine = (source = ctx.createBufferSource());
     const buffer = await fetchLine(keyOf(text));
     if (source !== mine) return; // something newer took over
@@ -56,7 +59,8 @@ export function createVoice(listener) {
     mine.buffer = buffer;
     mine.connect(gain);
     mine.onended = () => { if (source === mine) { source = null; level = 0; onEnd?.(); } };
-    mine.start();
+    startsAt = ctx.currentTime + after;
+    mine.start(startsAt);
   }
   function update() {
     if (!source) { level = 0; return 0; }
@@ -67,5 +71,5 @@ export function createVoice(listener) {
     level += (now - level) * (now > level ? 0.6 : 0.25);
     return level;
   }
-  return { ready, load, play, stop, update, has: (text) => files.has(keyOf(text)), get playing() { return !!source; }, get level() { return level; } };
+  return { ready, load, play, stop, update, has: (text) => files.has(keyOf(text)), get time() { return startsAt === Infinity ? -9 : ctx.currentTime - startsAt; }, get playing() { return !!source; }, get level() { return level; } };
 }
