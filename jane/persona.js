@@ -96,8 +96,8 @@ export const SCRIPTED = {
   after: [
     { text: 'Woo! Welcome back! Did you feel those good vibes?', gesture: 'dance', mood: 'laughing' },
     { text: 'Breathe. Yeah baby, you’re breathing. That’s the first gift, and you never had to earn it.', gesture: 'meditate', mood: 'calm' },
-    { text: 'Now let’s go outside. The ocean is calling, and the seagulls keep dropping money on the water.', gesture: 'heart', mood: 'excited' },
-    { text: 'Touch the little jetski floating in front of you to hop on and race me around the island. See you on the water!', gesture: 'point', mood: 'happy' },
+    { text: 'Now let’s go outside. The ocean is calling, and the seagulls keep dropping money.', gesture: 'heart', mood: 'excited' },
+    { text: 'Touch the little jetski to race me around the island.', gesture: 'point', mood: 'happy' },
   ],
 };
 
