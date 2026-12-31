@@ -8,7 +8,8 @@
 // ?bar=below,ahead (grips this far below and ahead of the eyes, metres),
 // ?riser=0.12, ?steer=1.3 (how strongly the hands steer), ?throttle=any (either
 // hand is the throttle), ?bill=0.9 (width of a bill, metres), ?fb=0.9 (headset
-// resolution scale), ?music=0, ?vignette=0, ?heave=0, ?jane=simple (no scan).
+// resolution scale), ?music=0, ?vignette=0, ?heave=0, ?jane=simple (no scan),
+// ?water=classic (the sea before the glassy one).
 import * as THREE from 'three';
 import { createRace } from './race.js';
 
@@ -38,6 +39,7 @@ const race = createRace({
     autopilot: params.has('autopilot') ? (params.get('autopilot') || true) : false,
     chase: params.has('chase') ? (params.get('chase') || true) : false,
     look: params.has('look') ? num('look', -0.14) : null,
+    water: params.get('water'),
     map: params.has('map') ? num('map', 1) : 0,
     at: params.has('at') ? num('at', 0) : null,
     debug: params.has('debug'),

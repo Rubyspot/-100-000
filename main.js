@@ -1535,6 +1535,7 @@ const raceReady = (params.get('race') === '0' ? Promise.resolve(null) : import('
     onExit: (result) => leaveRace(result),
     options: {
       debug: DEBUG,
+      water: params.get('water'), // =classic: the race's sea before the glassy one
       music: MUSIC_VOLUME > 0,
       autopilot: params.has('autopilot') ? (params.get('autopilot') || true) : false, // rides itself, for tests
       vignette: params.get('vignette') !== '0',
