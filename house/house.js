@@ -361,10 +361,10 @@ function clock420(root) {
 
 // ---- face capture (AS_Face_fromvideo): Unreal's 870 face bones reduced to blend shapes by Scripts/webxr_build/face_morph.py, loaded with the scene (shapes at zero cost nothing) ----
 const faceU = { value: new THREE.Vector2(0, 0) };       // x: blend between the two finished faces, y: how strong
-const cap = { slim: LITE && Q.get('face') !== 'gpu', parts: [], buf: [-1, -1], next: { i: -1, k: 0 }, on: false, t: 0, gain: 0, data: null, meshes: [], w: [], head: [0, 0, 0], load: null };
-const loadFace = () => cap.load ??= packed('face_anim').then(b => {
+const cap = { slim: LITE && Q.get('face') !== 'gpu', parts: [], buf: [-1, -1], next: { i: -1, k: 0 }, on: false, t: 0, gain: 0, data: null, meshes: [], w: [], head: [0, 0, 0, 0], load: null };
+const loadFace = () => cap.load ??= packed('jane_face').then(b => {
   const n = new DataView(b).getUint32(0, true), h = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, n))), o = 4 + n;
-  h.w = new Int16Array(b, o + h.weights, h.frames * h.k); h.h = new Int16Array(b, o + h.head, h.frames * 3);
+  h.w = new Int16Array(b, o + h.weights, h.frames * h.k); h.h = new Int16Array(b, o + h.head, h.frames * 4);
   const done = new Set();
   jane.traverse(m => {
     const pt = m.isSkinnedMesh && h.parts[m.material.name]; if (!pt) return;
@@ -410,30 +410,31 @@ function sumFace(i, k0, k1) {                             // adds blend shapes k
     }
   }
 }
-function slimFace(i, u, g, dt) {                          // frame i and i + 1 sit in the two buffers, i + 2 is prepared a slice at a time
+function faceFrames(f0, f1, u, next, dt) {               // the two faces to blend sit in two buffers; the one after is prepared a slice at a time
   const h = cap.data, nx = cap.next;
-  for (const f of [i, i + 1]) {
-    const b = f & 1; if (cap.buf[b] === f) continue;
+  for (const [f, other] of [[f0, f1], [f1, f0]]) {
+    if (cap.buf[0] === f || cap.buf[1] === f) continue;
+    const b = cap.buf[0] === other ? 1 : cap.buf[1] === other ? 0 : cap.buf[0] < 0 ? 0 : 1;
     if (nx.i === f) sumFace(f, nx.k, h.k); else sumFace(f, 0, h.k);
     nx.i = -1; cap.buf[b] = f;
     for (const q of cap.parts) for (const a of q.add) { const at = a.two[b], d = at.array, { sum } = a, ix = q.ix; for (let v = 0; v < q.n; v++) { const t = ix[v] * 3, j = v * 3; d[t] = sum[j]; d[t + 1] = sum[j + 1]; d[t + 2] = sum[j + 2]; } at.needsUpdate = true; }
   }
-  if (i + 2 < h.frames) {
-    if (nx.i !== i + 2) { nx.i = i + 2; nx.k = 0; }
-    if (nx.k < h.k) { const k = Math.min(h.k, nx.k + 4 * Math.ceil(h.k / 4 * Math.min(1, dt * h.fps))); sumFace(i + 2, nx.k, k); nx.k = k; }
+  if (next >= 0 && cap.buf[0] !== next && cap.buf[1] !== next) {
+    if (nx.i !== next) { nx.i = next; nx.k = 0; }
+    if (nx.k < h.k) { const k = Math.min(h.k, nx.k + 4 * Math.ceil(h.k / 4 * Math.min(1, dt * h.fps))); sumFace(next, nx.k, k); nx.k = k; }
   }
-  faceU.value.set(i & 1 ? 1 - u : u, g);
+  faceU.value.set(f0 === f1 ? (cap.buf[1] === f0 ? 1 : 0) : cap.buf[0] === f0 ? u : 1 - u, 1);
 }
-function playFace(dt) {                                   // eases in and out, loops with a short dip to the neutral face
-  const h = cap.data; if (!h) return;
-  cap.gain = clamp(cap.gain + (cap.on ? dt : -dt) * 3, 0, 1);
-  if (cap.gain === 0 && !cap.on && cap.slim) { faceU.value.y = 0; cap.w.fill(0); cap.head.fill(0); return; }
-  if (cap.gain === 0 && !cap.on) { if (cap.w[0] !== 0) { cap.w.fill(0); for (const m of cap.meshes) m.morphTargetInfluences.fill(0); } cap.head.fill(0); return; }
-  const len = (h.frames - 1) / h.fps; if (cap.on) cap.t = (cap.t + dt) % len;
-  const f = cap.t * h.fps, i = Math.min(Math.floor(f), h.frames - 2), u = f - i, g = cap.gain * Math.min(1, cap.t * 4, (len - cap.t) * 4);
-  for (let k = 0; k < h.k; k++) cap.w[k] = (h.w[i * h.k + k] * (1 - u) + h.w[(i + 1) * h.k + k] * u) / 32767 * g;
-  if (cap.slim) slimFace(i, u, g, dt); else for (const m of cap.meshes) for (let k = 0; k < h.k; k++) m.morphTargetInfluences[k] = cap.w[k];
-  for (let k = 0; k < 3; k++) cap.head[k] = (h.h[i * 3 + k] * (1 - u) + h.h[(i + 1) * 3 + k] * u) / 32767 * g;
+const faceClip = (id, t) => { if (id !== faceNow.id) { faceNow.from = faceNow.at; faceNow.k = faceNow.id ? 0 : 1; faceNow.id = id; } faceNow.t = t; };
+function playFace(dt) {
+  const h = cap.data, c = FACES[faceNow.id]; if (!h || !c) return;
+  cap.gain = 1;
+  const f = clamp(faceNow.t * h.fps, 0, c.n - 1), i = Math.min(Math.floor(f), c.n - 2), u = f - i, a = c.at + i, near = c.at + Math.round(f);
+  faceNow.at = near;
+  if (faceNow.k < 1) { faceNow.k = Math.min(1, faceNow.k + dt / 0.2); const k = faceNow.k; faceFrames(faceNow.from, near, k * k * (3 - 2 * k), -1, dt); }   // from one phrase's face into the next
+  else faceFrames(a, a + 1, u, i + 2 < c.n ? a + 2 : -1, dt);
+  const soft = 1 - Math.exp(-dt * 14);
+  for (let k = 0; k < 4; k++) cap.head[k] += ((h.h[a * 4 + k] * (1 - u) + h.h[(a + 1) * 4 + k] * u) / 32767 - cap.head[k]) * (faceNow.k < 1 ? soft : 1 - Math.exp(-dt * 40));
 }
 
 
@@ -492,6 +493,7 @@ function mergePlain(root) {
   for (const a of j.animations) actions[a.name] = mixer.clipAction(a);
 }
 const viewer = new THREE.Vector3(START.x, 1.6, START.z);
+const FACES = {}, faceNow = { id: '', t: 0, from: -1, k: 1, at: 0 };
 const v = new THREE.Vector3(), p = new THREE.Vector3(), q = new THREE.Quaternion(), q2 = new THREE.Quaternion(), eul = new THREE.Euler(0, 0, 0, 'YXZ');
 const clamp = THREE.MathUtils.clamp, look = { yaw: 0, pitch: 0 };
 let nextBlink = 2, blinkT = -1;
@@ -501,9 +503,11 @@ function aim(node, rest, parentQuat, target) {            // yaw / pitch from no
   v.copy(target).sub(p).applyQuaternion(q);
   return [Math.atan2(v.x, v.z), -Math.atan2(v.y, Math.hypot(v.x, v.z))];
 }
+const dart = { x: 0, y: 0, at: 0 };                       // eyes never hold perfectly still: small jumps around what they look at
 const eyePos = new THREE.Vector3(), headQ = new THREE.Quaternion();
 function face(dt, time) {
-  eyePos.copy(viewer);
+  eyePos.copy(viewer); if (live.target && cap.head[3] > 0.001) eyePos.lerp(live.target, clamp(cap.head[3], 0, 1));
+  if (time > dart.at) { dart.at = time + 0.5 + Math.random() * 1.8; dart.x = (Math.random() - 0.5) * 0.035; dart.y = (Math.random() - 0.5) * 0.06; }
   headBase.copy(head.quaternion);
   jane.updateMatrixWorld(true);
   head.getWorldQuaternion(headQ);
@@ -513,14 +517,14 @@ function face(dt, time) {
   playFace(dt);
   look.yaw += ((seen ? clamp(yaw * 0.6, -0.65, 0.65) : 0) - look.yaw) * k;
   look.pitch += ((seen ? clamp(pitch * 0.5, -0.3, 0.3) : 0) - look.pitch) * k;
-  q2.setFromEuler(eul.set(look.pitch + clamp(cap.head[0] * 0.5, -0.2, 0.2), look.yaw + clamp(cap.head[1] * 0.35, -0.25, 0.25), clamp(cap.head[2] * 0.5, -0.15, 0.15)));
+  q2.setFromEuler(eul.set(look.pitch + cap.head[0], look.yaw + cap.head[1], -cap.head[2]));
   head.quaternion.multiply(q.copy(headRest).multiply(q2).multiply(q2.copy(headRest).invert()));
   head.updateMatrixWorld(true);
   head.getWorldQuaternion(headQ);
   for (const e of eyes) {
     let [y, x] = aim(e.node, e.rest, headQ, eyePos);
     if (Math.abs(y) > 1.2) y = x = 0;
-    e.node.quaternion.copy(e.rest).multiply(q2.setFromEuler(eul.set(clamp(x, -0.3, 0.35), clamp(y, -0.5, 0.5), 0)));
+    e.node.quaternion.copy(e.rest).multiply(q2.setFromEuler(eul.set(clamp(x + dart.x, -0.3, 0.35), clamp(y + dart.y, -0.5, 0.5), 0)));
   }
   if (time > nextBlink) { blinkT = 0; nextBlink = time + 2.2 + Math.random() * 3.5; }
   let c = 0;
@@ -538,6 +542,12 @@ function nearestSpot(x, z, max) {
 }
 
 await loadFace();
+// Her brows lie a hair's breadth in front of the skin (one of them had sunk into it), and her teeth get a little more light.
+jane.traverse((o) => {
+  if (!o.isMesh) return; const m = o.material, g = o.geometry;
+  if (m.name === 'brows' && !g.userData.lifted) { g.userData.lifted = true; const a = g.attributes.position; for (let i = 0; i < a.count; i++) a.setZ(i, a.getZ(i) + (a.getX(i) > 0 ? 0.0022 : 0.0004)); a.needsUpdate = true; }
+  if (m.name === 'teeth' && !m.userData.bright) { m.userData.bright = true; m.color.setRGB(1.55, 1.44, 1.3); }
+});
 // Her few parts that keep three's own shader (eyes, teeth, lashes, brows, stones) mirror the 360 view and get the same grade.
 scene.traverse((o) => {
   if (!o.isMesh || Array.isArray(o.material)) return;
@@ -556,21 +566,27 @@ scene.traverse((o) => {
 // Between them she does yoga (the Unreal project's clips, tools/talk/yoga.py):
 // hands together and breathing with a slow bow, the warrior, the long side
 // stretch to one side and to the other.
+const PHRASES = new Map(), keyOf = (s) => s.toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z0-9$%']+/g, ' ').trim();
 const YOGA = { namaste: 8.1, warrior2: 18.1, mountain: 17.7, stretch: 19.8 };  // seconds: each begins and ends standing
 const MOVES = [['chat1', 7.2], ['namaste', 8.1], ['mountain', 17.7], ['talk6', 7.2], ['chat2', 7.2], ['warrior2', 18.1], ['namaste', 8.1], ['talk4', 7.2], ['stretch', 19.8], ['talk5', 7.2]];
 const TALK = ['talk1', 'talk5', 'talk2', 'talk3', 'talk6', 'talk4'];           // while she speaks
 const GESTURE = { wave: 'talk1', dance: 'talk2', heart: 'talk5', point: 'talk3', meditate: 'namaste', shrug: 'talk6', sing: 'talk4', shaka: 'talk2' };
-for (const bin of await Promise.all(['talk', 'yoga'].map((f) => fetch(new URL(`./assets/${f}.bin`, import.meta.url)).then((r) => { if (!r.ok) throw new Error(`${f}.bin ${r.status}`); return r.arrayBuffer(); })))) {
+for (const bin of await Promise.all(['talk', 'yoga', 'speech'].map((f) => fetch(new URL(`./assets/${f}.bin`, import.meta.url)).then((r) => { if (!r.ok) throw new Error(`${f}.bin ${r.status}`); return r.arrayBuffer(); })))) {
   const n = new DataView(bin).getUint32(0, true), info = JSON.parse(new TextDecoder().decode(new Uint8Array(bin, 4, n))), at = 4 + n;
   for (const c of info.clips) {
+    if (c.id) FACES[c.id] = { at: c.at, n: c.n }; // where its face starts in jane_face.json
+    if (c.id && !c.key) continue;
+    c.name ??= 'say_' + c.id;
     const times = Float32Array.from({ length: c.n }, (_, i) => i / info.fps);
     const tracks = info.bones.map((b, i) => new THREE.QuaternionKeyframeTrack(`${b}.quaternion`, times, Float32Array.from(new Int16Array(bin.slice(at + c.q + i * c.n * 8, at + c.q + (i + 1) * c.n * 8)), (v) => v / 32767)));
     tracks.push(new THREE.VectorKeyframeTrack('pelvis.position', times, new Float32Array(bin.slice(at + c.p, at + c.p + c.n * 12))));
     const a = actions[c.name] = mixer.clipAction(new THREE.AnimationClip(c.name, (c.n - 1) / info.fps, tracks));
-    a.setLoop(THREE.LoopPingPong, Infinity);
+    if (c.key) { // a phrase: its body, face and words run on one clock (tools/speech)
+      a.setLoop(THREE.LoopOnce); a.clampWhenFinished = true; a.timeScale = 0; SOLE[c.name] = SOLE[c.base]; PHRASES.set(c.key, c);
+    } else a.setLoop(THREE.LoopPingPong, Infinity);
   }
 }
-const live = { said: 0, breath: 0, calm: 0, move: 0, until: 0, t: 0, talk: 0, talking: false, level: 0, clip: '', chainAt: -1 };
+const live = { said: 0, breath: 0, calm: 0, move: 0, until: 0, t: 0, talk: 0, talking: false, level: 0, clip: '', chainAt: -1, line: null, target: null, calmFace: 0 };
 // Moves are blended by their own weights, always adding up to 1, so a change in
 // the middle of another change does not make her jump.
 const mix = {}; let fadeFor = 0.7;
@@ -602,15 +618,24 @@ const BREATH = [['spine_04', 'x', -0.020], ['spine_05', 'x', -0.026], ['neck_01'
 const gq = new THREE.Quaternion(), ge = new THREE.Euler();
 function animate(dt) {
   live.t += dt; const t = live.t;
+  if (live.line) {
+    const l = live.line; l.t = l.clock ? Math.max(0, l.pre + l.clock()) : l.t + dt;
+    if (l.t > l.n / l.fps + 0.1) { live.line = null; live.until = t; }
+  }
+  for (const n in mix) if (n.startsWith('say_')) { const a = actions[n]; a.time = Math.min(a.getClip().duration, live.line?.name === n ? live.line.t : a.time + dt); }
   head.quaternion.copy(headBase); for (const g of GROOVE) g.node.quaternion.copy(g.base); for (const b of BREATH) b.node.quaternion.copy(b.base);   // undo last frame's additions: the mixer skips unchanged tracks
-  if (t > live.until) {
+  if (t > live.until && !live.line) {
     if (live.talking) play(TALK[live.said++ % TALK.length], 7.2, live.clip in YOGA ? 1.2 : 0.7);
     else { const [n, s] = MOVES[live.move++ % MOVES.length]; play(n, s, n in YOGA || live.clip in YOGA ? 1.2 : 0.7); }
   }
   live.talk += ((live.talking ? 1 : 0) - live.talk) * Math.min(1, dt * 4);
-  cap.on = live.talking;
+  // Listening, she smiles, blinks and breathes; in the hands together pose her eyes close.
+  if (live.line) faceClip(live.line.id, live.line.t);
+  else if (live.clip === 'namaste' || (faceNow.id === 'calm1' && faceNow.t < 9)) faceClip('calm1', faceNow.id === 'calm1' ? faceNow.t + dt : 0);
+  else if (live.talking) faceClip('q4', faceNow.id === 'q4' ? (faceNow.t + dt) % 6 : 0.3); // words that have no face of their own
+  else faceClip('idle1', faceNow.id === 'idle1' ? (faceNow.t + dt) % (FACES.idle1.n / 30) : 0);
   blend(dt); mixer.update(dt);
-  const danced = actions.dance?.isRunning() ? actions.dance.getEffectiveWeight() : 0, yoga = Object.keys(YOGA).reduce((s, n) => s + (actions[n].isRunning() ? actions[n].getEffectiveWeight() : 0), 0), k = 0.22 * (1 - danced) * (1 - 0.75 * yoga), W = 2 * Math.PI * 0.8;     // a slow beat, 96 bpm in half time
+  const said = Object.keys(mix).reduce((s, n) => s + (n.startsWith('say_') ? actions[n].getEffectiveWeight() : 0), 0), danced = actions.dance?.isRunning() ? actions.dance.getEffectiveWeight() : 0, yoga = Object.keys(YOGA).reduce((s, n) => s + (actions[n].isRunning() ? actions[n].getEffectiveWeight() : 0), 0), k = 0.22 * (1 - danced) * (1 - 0.75 * yoga) * (1 - 0.85 * said), W = 2 * Math.PI * 0.8;     // a slow beat, 96 bpm in half time
   for (const g of GROOVE) {
     g.base.copy(g.node.quaternion);
     const up = g.arm ? 1 + live.talk * (0.9 + 0.8 * live.level) : 1, s = Math.sin(t * W + g.ph), c = Math.sin(t * W * 0.5 + g.ph * 1.7), n = Math.sin(t * 1.37 + g.ph * 3.1);
@@ -628,10 +653,20 @@ const janeApi = {
   root: jane, live, ready: Promise.resolve(), firstReady: Promise.resolve(), onLastPose: null,
   position: () => JANE_AT.clone(),
   appear() { jane.visible = blob.visible = true; live.chainAt = -1; },
-  hide() { jane.visible = blob.visible = false; live.chainAt = -1; janeApi.talk(false); },
+  hide() { jane.visible = blob.visible = false; live.chainAt = -1; janeApi.quiet(); janeApi.talk(false); },
   chain() { live.chainAt = live.t + 8; },                   // the play button comes up this long after the player arrived, as before
   talk(on, level = 0) { if (on && !live.talking && (live.clip.startsWith('chat') || live.clip in YOGA)) live.until = Math.min(live.until, live.t + 0.4); live.talking = on; live.level += (level - live.level) * 0.35; },
-  gesture(name) { const n = GESTURE[name]; if (n) play(n, 7.2, 0.6); },
+  // One of her phrases, with the body, hands and lips made for it. clock: how
+  // far a recording of it has played, in seconds; without one it runs by itself.
+  say(text, clock = null) {
+    const c = PHRASES.get(keyOf(text)); if (!c) return null;
+    live.line = { id: c.id, name: c.name, t: 0, n: c.n, fps: 30, pre: c.pre, clock };
+    actions[c.name].time = 0; play(c.name, 60, 0.38);
+    return { pre: c.pre, dur: c.dur, words: c.words };
+  },
+  quiet() { if (live.line) { live.line = null; live.until = live.t; } },
+  look(at) { live.target = at ? (live.target || new THREE.Vector3()).copy(at) : null; },   // what she glances at when a phrase points to it
+  gesture(name) { if (live.line) return; const n = GESTURE[name]; if (n) play(n, 7.2, 0.6); },
   hit: (ray) => jane.visible && ray.intersectObject(janeHit).length > 0,
 };
 const eul0 = new THREE.Vector3();

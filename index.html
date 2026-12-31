@@ -33,8 +33,13 @@
     text-shadow: 3px 3px 0 var(--pink); letter-spacing: .01em; }
   h1 span { display: block; margin-top: 8px; font-size: 1.45rem; line-height: 1.15; color: var(--cream);
     text-shadow: 2px 2px 0 var(--plum); letter-spacing: .02em; }
-  .hands { display: inline-block; margin: 0 0 20px; padding: 6px 14px; border-radius: 999px; border: 2px solid var(--pink);
-    color: var(--cream); font-size: 1.05rem; line-height: 1.2; letter-spacing: .02em; }
+  /* A note in the picture, under the surfboard (Ilia, Dec 30). --w and --h are
+     the size of the picture as it covers the screen, so the note keeps its
+     place in it on any screen. */
+  .hands { --w: max(100vw, 177.78vh); --h: max(100vh, 56.25vw);
+    position: absolute; left: calc(50% + var(--w) * .115); top: min(calc(50% + var(--h) * .365), calc(100% - 64px)); transform: translate(-50%, -50%);
+    margin: 0; padding: 7px 18px; border-radius: 999px; border: 2px solid var(--pink); background: rgba(42, 16, 48, .88);
+    color: var(--cream); font-size: 1.15rem; line-height: 1.2; letter-spacing: .02em; white-space: nowrap; }
   button { font: inherit; font-weight: 700; border: 3px solid var(--plum); border-radius: 999px; padding: 14px 22px; cursor: pointer; }
   button:disabled { opacity: .45; cursor: default; }
   #enterXr { background: var(--yellow); color: var(--plum); width: 100%; font-size: 1.25rem; }
@@ -46,7 +51,7 @@
     #ui { align-items: flex-start; justify-content: center; padding: 16px; }
     .card { max-width: 24rem; padding: 18px 20px; }
     h1 { font-size: 2.3rem; margin-bottom: 12px; }
-    .hands { margin-bottom: 14px; }
+    .hands { font-size: 1rem; left: clamp(110px, calc(50% + var(--w) * .055), calc(100% - 110px)); }
   }
 </style>
 <script type="importmap">
@@ -57,15 +62,15 @@
     "./quit-button.js": "./quit-button.js?v=def15301",
     "./video-controls.js": "./video-controls.js?v=d64bd8eb",
     "./video.js": "./video.js?v=06d72ccd",
-    "./house/house.js": "./house/house.js?v=5f1516c1",
+    "./house/house.js": "./house/house.js?v=bf61d2cf",
     "./jane/avatar.js": "./jane/avatar.js?v=d6308864",
     "./jane/config.js": "./jane/config.js?v=eee8b6d8",
-    "./jane/jane.js": "./jane/jane.js?v=bf53529b",
-    "./jane/letters.js": "./jane/letters.js?v=681ccdc7",
-    "./jane/persona.js": "./jane/persona.js?v=587ee38b",
+    "./jane/jane.js": "./jane/jane.js?v=07d4af73",
+    "./jane/letters.js": "./jane/letters.js?v=be0a5933",
+    "./jane/persona.js": "./jane/persona.js?v=9a4138dc",
     "./jane/splat-jane.js": "./jane/splat-jane.js?v=b929b979",
     "./jane/ui.js": "./jane/ui.js?v=c9336a00",
-    "./jane/voice.js": "./jane/voice.js?v=77143292",
+    "./jane/voice.js": "./jane/voice.js?v=5ce8c4ac",
     "./jetski/back-button.js": "./jetski/back-button.js?v=c3e6fbcd",
     "./jetski/controls.js": "./jetski/controls.js?v=f364f6e1",
     "./jetski/craft.js": "./jetski/craft.js?v=6fd7649d",
@@ -97,9 +102,9 @@
 </head>
 <body>
 <div id="ui">
+  <p class="hands">Enable hand tracking</p>
   <div class="card">
     <h1>$100,000<span>musical experience</span></h1>
-    <p class="hands">Enable hand tracking</p>
     <button id="enterXr" disabled>Enter VR</button>
     <p class="status" id="status">Loading…</p>
   </div>
@@ -114,6 +119,6 @@
   addEventListener('error', function (e) { if (e.message || e.error) showError(e.message || e.error.message); });
   addEventListener('unhandledrejection', function (e) { showError((e.reason && e.reason.message) || String(e.reason)); });
 </script>
-<script type="module" src="./main.js?v=41fe790b"></script>
+<script type="module" src="./main.js?v=f7eb358e"></script>
 </body>
 </html>
