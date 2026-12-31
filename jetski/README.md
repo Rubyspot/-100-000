@@ -39,7 +39,7 @@ Far things fade into the colour of the sky low over the horizon in their directi
 The water (`ocean.js`) is a dark green, glassy sea, after Ilia's reference (the kayak game Last Light in the
 guide on ashutoshai.com; matched from its pictures, nothing copied): crisp ripples mirror the sunset, the
 low sun lays a white road on them, and between the mirrors you look down into the water, paler where it is
-thin or shallow, with sand and a moving net of sunlight off the beaches. Foam is thin lace where a crest
+thin or shallow, with sand and a moving net of sunlight off the beaches. Foam is only a thread where a high crest
 has broken. The patterns come from wave maths (`../tools/water_maps.py` makes `assets/water/`): a wind-sea
 spectrum with its crests drawn up sharp for the ripples, sunlight traced through waves for the net. Cliffs
 throw their shadows on it, and the canals mirror rock and trees instead of sky. The swell the jetskis ride

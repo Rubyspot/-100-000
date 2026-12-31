@@ -4,7 +4,7 @@
 // mirror the sky, the sun and the rocks in clean shapes. Between the mirrors
 // you look down into the water: dark green, paler where it is thin or
 // shallow, with the sand and a moving net of sunlight off the beaches. Foam is
-// thin lace where crests have broken. Rough water mirrors less sky at a low
+// only a thread on the highest crests and a wash along the shore. Rough water mirrors less sky at a low
 // angle than a calm pond, so the colour carries far out. The pictures it reads
 // are computed by tools/water_maps.py. Depth, the cliffs' shadows and what
 // stands around the water come from the world's water map. The same wave sum
@@ -82,10 +82,10 @@ export function createOcean({ sky, landTexture, landBounds, landDist, textures }
     uniforms,
     vertexShader: /* glsl */`
       #define WAVES ${WAVES.length}
-      uniform float time; uniform vec3 camPos;
+      uniform float time; uniform vec3 camPos; uniform sampler2D skyMap;
       uniform vec4 waveA[WAVES]; uniform vec4 waveB[WAVES];
       uniform sampler2D landMap; uniform vec4 landBounds;
-      varying vec3 vWorld; varying vec3 vNormal; varying float vCrest; varying float vFoam;
+      varying vec3 vWorld; varying vec3 vNormal; varying float vCrest; varying float vFoam; varying vec3 vHaze;
       void main() {
         vec3 p = (modelMatrix * vec4(position, 1.0)).xyz;
         float dist = length(p.xz - camPos.xz);
@@ -111,6 +111,9 @@ export function createOcean({ sky, landTexture, landBounds, landDist, textures }
         }
         p += disp;
         vWorld = p; vNormal = n; vCrest = crest;
+        // The haze far things fade into (applyHaze in sky.js), read once a vertex: it hardly changes between them.
+        vec2 to = p.xz - camPos.xz;
+        vHaze = textureLod(skyMap, vec2(atan(to.y, to.x) / 6.28318 + 0.5, (0.035 + 0.15) / (1.5708 + 0.15)), 1.0).rgb;
         vec4 broke = smoothstep(0.34, 0.68, vec4(crest, past)) * vec4(1.0, 0.8, 0.55, 0.32);
         vFoam = max(max(broke.x, broke.y), max(broke.z, broke.w));
         gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
@@ -119,7 +122,7 @@ export function createOcean({ sky, landTexture, landBounds, landDist, textures }
       uniform float time; uniform vec3 camPos;
       uniform sampler2D rippleMap; uniform sampler2D foamMap; uniform sampler2D landMap; uniform vec4 landBounds;
       uniform vec3 sunLight; uniform vec3 skyLight;
-      varying vec3 vWorld; varying vec3 vNormal; varying float vCrest; varying float vFoam;
+      varying vec3 vWorld; varying vec3 vNormal; varying float vCrest; varying float vFoam; varying vec3 vHaze;
 
       vec4 landAt(vec2 xz) {
         vec2 uv = (xz - landBounds.xy) / landBounds.z;
@@ -136,10 +139,12 @@ export function createOcean({ sky, landTexture, landBounds, landDist, textures }
         // Ripples: the same wind sea at three sizes, each running downwind as
         // fast as waves of its size do, so they cross and never repeat.
         const mat2 ra = mat2(0.921, 0.391, -0.391, 0.921), rb = mat2(0.839, -0.545, 0.545, 0.839);
-        vec2 r1 = texture2D(rippleMap, p / 8.6 - vec2(0.157, 0.073) * time).rg - 0.5;
-        vec2 r2 = texture2D(rippleMap, ra * p / 3.1 - vec2(0.250, 0.021) * time).rg - 0.5;
-        vec2 r3 = texture2D(rippleMap, rb * p / 53.0 - vec2(0.030, 0.062) * time).rg - 0.5;
-        vec2 slope = r1 * 1.10 + (r2 * ra) * 0.46 + (r3 * rb) * 0.85;
+        vec2 r1 = texture2D(rippleMap, p / 8.6 - vec2(0.157, 0.073) * time, 2.2).rg - 0.5;
+        vec2 r2 = texture2D(rippleMap, ra * p / 3.1 - vec2(0.250, 0.021) * time, 1.6).rg - 0.5;
+        vec2 r3 = texture2D(rippleMap, rb * p / 53.0 - vec2(0.030, 0.062) * time, 1.0).rg - 0.5;
+        // Long smooth ripples and only a little of the fine ones: a glassy skin
+        // keeps the mirrored sky in one piece instead of breaking it into flecks.
+        vec2 slope = r1 * mix(0.62, 0.36, far) + (r2 * ra) * 0.14 * (1.0 - far) + (r3 * rb) * 0.62;
         vec3 N = normalize(vNormal + vec3(-slope.x, 0.0, -slope.y));
 
         vec4 lm = landAt(p);
@@ -151,7 +156,7 @@ export function createOcean({ sky, landTexture, landBounds, landDist, textures }
         // off they are smaller than a pixel and the rough sea mirrors less.
         float ndv = dot(N, V);
         ndv = 0.5 * (ndv + sqrt(ndv * ndv + 0.006)); // no hard edge where a ripple turns away
-        float F = 0.02 + 0.98 * mix(pow(max(1.0 - ndv, 0.0), 5.0) * 0.72, pow(max(1.0 - ndv, 0.0), 4.0) * 0.55, smoothstep(8.0, 90.0, dist));
+        float F = 0.045 + 0.955 * mix(pow(max(1.0 - ndv, 0.0), 5.0) * 0.90, pow(max(1.0 - ndv, 0.0), 4.0) * 0.66, smoothstep(8.0, 90.0, dist));
 
         // Under the surface: the view bends down, and wobbles with the ripples.
         float cosI = max(V.y, 0.04);
@@ -169,7 +174,7 @@ export function createOcean({ sky, landTexture, landBounds, landDist, textures }
         vec4 b1 = texture2D(foamMap, bed / 13.0 + vec2(0.013, 0.021) * time);
         float net = min(b1.r, texture2D(foamMap, ra * bed / 10.5 - vec2(0.022, 0.009) * time).r) * 5.0;
         float focus = smoothstep(0.1, 1.2, depth) * (1.0 - smoothstep(5.0, 11.0, depth)) * (1.0 - smoothstep(30.0, 110.0, dist));
-        vec3 bedCol = vec3(0.86, 0.80, 0.63) * (1.0 + (net * 1.1 - 0.55) * focus * (0.35 + 0.65 * sun));
+        vec3 bedCol = vec3(0.86, 0.80, 0.63) * (1.0 + (net * 0.8 - 0.40) * focus * (0.35 + 0.65 * sun));
         float path = depth * (1.0 + 1.0 / max(cosR, 0.4));
         vec3 T = exp(-vec3(0.80, 0.27, 0.29) * path);
 
@@ -180,24 +185,13 @@ export function createOcean({ sky, landTexture, landBounds, landDist, textures }
         vec3 deepCol = mix(vec3(0.007, 0.024, 0.034), vec3(0.020, 0.088, 0.100), lift * (0.35 + 0.65 * window));
         vec3 body = bedCol * T + deepCol * (1.0 - T);
 
-        // Air the breaking waves have beaten into it: milky streaks a little
-        // way down, so they slide against the surface as you pass.
-        vec2 under = p + away * 0.9 * (sinR / cosR) + N.xz * 0.9;
-        vec2 drift = vec2(0.010, 0.006) * time;
-        float m1 = texture2D(foamMap, under / 31.0 + drift).b;
-        vec4 f1 = texture2D(foamMap, p / 9.0 + N.xz * 0.06 + drift * 0.6); // milk near the surface, and the foam on it
-        float m2 = f1.b;
-        float shoal = (1.0 - smoothstep(1.0, 9.0, land));
-        float air = clamp(vFoam * 0.8 + shoal * 0.25, 0.0, 1.0);
-        float milk = smoothstep(0.98 - air * 0.85, 1.55 - air * 0.60, m1 * 0.72 + m2 * 0.38) * (1.0 - 0.75 * far);
-        body = mix(body, vec3(0.09, 0.30, 0.28), milk * 0.45);
         body *= lit;
 
         // Light through the crests that stand between you and the sun, and a
         // little of it through every thin crest.
         vec3 Lh = normalize(vec3(sunDir.x, 0.0, sunDir.z));
         float toward = pow(max(dot(-V, Lh), 0.0), 3.0);
-        float thin = smoothstep(0.45, 1.05, lift + (m1 - 0.5) * 0.25) * (0.35 + 0.65 * window);
+        float thin = smoothstep(0.45, 1.05, lift) * (0.35 + 0.65 * window);
         body += vec3(0.040, 0.24, 0.20) * (sunColor * vec3(0.9, 1.1, 1.4)) * (toward * 0.80 + 0.12) * thin * 0.5 * (0.2 + 0.8 * sun);
 
         // Reflection: sky, or the rock and trees that stand around the water.
@@ -205,30 +199,38 @@ export function createOcean({ sky, landTexture, landBounds, landDist, textures }
         R.y = abs(R.y) + 0.02 + 0.09 * far;
         R = normalize(R);
         vec4 refl = skySample(R);
-        float horizon = cover * 1.3;
-        float landRefl = (1.0 - smoothstep(horizon - 0.14, horizon + 0.1, R.y)) * smoothstep(0.03, 0.2, cover);
+        // The white of the clouds is held back, so they mirror as a tint, not as foam.
+        vec3 mirror = refl.rgb * vec3(0.92, 0.86, 0.76);
+        mirror /= 1.0 + 1.1 * max(dot(mirror, vec3(0.3, 0.5, 0.2)) - 0.22, 0.0);
+        // Which rock stands in the mirrored direction: two steps over the shore map.
+        vec2 Rh = normalize(R.xz);
+        float reach = min(land, 70.0) + 1.0;
+        vec4 h1 = landAt(p + Rh * reach);
+        reach += min(h1.r * landBounds.w, 70.0) + 1.0;
+        vec4 h2 = landAt(p + Rh * reach);
+        float hit = 1.0 - smoothstep(2.0, 9.0, h2.r * landBounds.w);
+        float horizon = max(h2.a * hit * 26.0 / reach, cover * 0.55);
+        float landRefl = 1.0 - smoothstep(horizon * 0.80 - 0.02, horizon + 0.03, R.y);
+        landRefl *= smoothstep(0.03, 0.15, horizon);
         vec3 rockRefl = mix(vec3(0.16, 0.22, 0.13), vec3(0.44, 0.42, 0.36), smoothstep(0.05, 0.6, R.y)) * (skyLight * 1.1 + sunLight * 0.3 * sun);
-        vec3 col = mix(body, mix(refl.rgb * vec3(0.92, 0.86, 0.76), rockRefl, landRefl), F);
+        vec3 col = mix(body, mix(mirror, rockRefl, landRefl), F);
 
         // Sun glitter: sharp sparks near you, a broad road of them far off.
         vec3 Hh = normalize(V + sunDir);
         float nh = max(dot(N, Hh), 0.0);
-        float spec = pow(nh, mix(1100.0, 420.0, far)) * mix(34.0, 14.0, far) + pow(nh, mix(130.0, 80.0, far)) * 1.5;
+        float spec = pow(nh, mix(1100.0, 420.0, far)) * mix(34.0, 14.0, far) + pow(nh, mix(170.0, 90.0, far)) * 0.9;
         col += sunColor * spec * sun * (1.0 - refl.a * 0.8) * (1.0 - landRefl * 0.7);
 
-        // Foam: it breaks on the crests, thins to lace where they have been,
-        // and washes along the shore.
-        float l1 = f1.g;
-
+        // Foam: a thread on the very highest crests, and the wash along the shore.
+        float l1 = texture2D(foamMap, p / 9.0 + N.xz * 0.06 + vec2(0.006, 0.004) * time).g;
         float shore = 1.0 - smoothstep(0.1, 1.5, land);
         float wash = smoothstep(0.35, 0.85, 0.5 + 0.5 * sin(land * 1.6 - time * 1.5) + l1 * 0.5 - 0.25);
-        float share = clamp(vFoam * (0.10 + 1.1 * r3.r + 0.42 * m1) + shore * (0.35 + 0.65 * wash) + (1.0 - smoothstep(0.8, 6.0, land)) * wash * 0.30, 0.0, 0.92);
-        float lace = mix(l1 * 0.62 + texture2D(foamMap, rb * p / 3.1 + N.xz * 0.08).g * 0.38, l1, smoothstep(25.0, 80.0, dist));
-        float foam = smoothstep(1.0 - share, 1.22 - share * 0.75, lace) * smoothstep(0.02, 0.15, share);
+        float share = clamp(smoothstep(0.75, 1.0, vFoam) * 0.16 * (1.0 - far) + shore * (0.35 + 0.65 * wash) + (1.0 - smoothstep(0.8, 6.0, land)) * wash * 0.12, 0.0, 0.85);
+        float foam = smoothstep(1.0 - share, 1.22 - share * 0.75, l1) * smoothstep(0.02, 0.15, share);
         vec3 foamLit = vec3(0.50, 0.50, 0.60) * dot(skyLight, vec3(0.9)) + sunLight * 0.42 * sun;
         col = mix(col, foamLit * mix(vec3(0.70, 0.86, 0.80), vec3(1.0), smoothstep(0.15, 0.8, foam)), foam * 0.94);
 
-        col = applyHaze(col, dist, -V);
+        col = mix(col, vHaze, 1.0 - exp(-dist * hazeDensity));
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
