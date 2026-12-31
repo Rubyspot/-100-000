@@ -45,6 +45,7 @@ def axisang(ax,a): x,y,z=ax; K_=np.array([[0,-z,y],[z,0,-x],[-y,x,0]]); return n
 SH={'relax':([22,24,14],[27,30,17],[32,34,20],[36,34,22],0,12,14),'open':([4,8,5],[7,10,6],[10,12,8],[12,14,9],5,-4,4),'flat':([9,8,5],[9,9,5],[10,10,6],[12,11,6],0,6,6),
     'fist':([72,88,50],[78,92,52],[80,92,52],[80,90,52],0,34,42),'point':([2,4,3],[74,90,50],[78,92,52],[78,90,52],0,30,40),'pinch':([42,40,22],[36,34,20],[40,38,24],[42,38,24],0,28,20),
     'shaka':([74,90,50],[80,94,52],[78,92,50],[2,3,2],0,-26,-8)}
+LIVE={'relax':.9,'open':.72,'flat':.55,'pinch':.45,'point':.12,'fist':.15,'shaka':.0}
 FG=['index','middle','ring','pinky']; AX={}
 for sd,x_ in(('l',1),('r',-1)):
     X=lambda b:f'{b}_{sd}'; d_=u(hp(X('middle_01'))-hp(X('hand'))); a_=u(hp(X('index_01'))-hp(X('pinky_01'))); a_=u(a_-d_*(a_@d_)); pn=np.cross(d_,a_); pn*=np.sign(pn@np.array([-x_*.6,-.8,0]))
@@ -56,7 +57,7 @@ def shape(name,sd):
     """finger rotations relative to the hand's own bind, for one hand shape -> {bone: 3x3 local extra in speaker bind axes}"""
     d_,a_,pn=AX[sd]; s=SH[name]; o=[]
     for i in range(4): o+=list(s[i])
-    return np.array(o+[s[4],s[5],s[6]],float)
+    return np.array(o+[s[4],s[5],s[6],LIVE[name]],float)
 def fingers(v,sd,T):
     """v: T x 15 -> global rotations of the finger bones for a hand in its bind pose"""
     d_,a_,pn=AX[sd]; ax=np.cross(d_,pn); out={}; X=lambda b:f'{b}_{sd}'
@@ -123,7 +124,7 @@ def solve(id,when,dur,pre,post=.75):
                 rot[on]=slerp(np.tile(rc,(T,1,1)),np.tile(R1,(T,1,1)),mj((t-(a-d-.01))/d)[:,None])[on]; sh[on]=(sc+(S1-sc)*mj((t-(a-d-.03))/d)[:,None])[on]; pc,rc,sc=P1,R1,S1
             if osc:
                 e=ks[i+1][0]-min(ks[i+1][1],max(.2,ks[i+1][0]-a-.03)) if i+1<len(ks) else dur+.35
-                env=mj((t-(a-.12))/.25)*(1-mj((t-(e-.12))/.28)); env=env*(1-.35*np.clip((t-a)/max(.3,e-a),0,1)); ph=2*np.pi*osc[1]*(t-a); m,r,fl=OSC[osc[0]](ph,osc[2]); k_=env*osc[2]
+                env=mj((t-(a-.12))/.25)*(1-mj((t-(e-.12))/.28)); env=env*(1-.7*np.clip((t-a)/max(.3,min(1.6,e-a)),0,1)); ph=2*np.pi*osc[1]*(t-a); m,r,fl=OSC[osc[0]](ph,osc[2]); k_=env*osc[2]
                 ex+=np.stack(m,1)*k_[:,None]*mir; rl+=np.stack(r,1)*k_[:,None]
                 if fl: 
                     for j in range(4): sh[:,j*3]+=k_*13*np.sin(ph+j*.9); sh[:,j*3+1]+=k_*9*np.sin(ph+j*.9-.5)
@@ -133,7 +134,12 @@ def solve(id,when,dur,pre,post=.75):
         q=m2q(rot); 
         for i in range(1,T):
             if (q[i]*q[i-1]).sum()<0: q[i:]*=-1
-        R=q2m(u(spring(q,2.9,.72))); sh=spring(sh,3.2,.8)
+        R=q2m(u(spring(q,2.9,.72)))
+        # fingers follow the hand one after another, the little finger last, and never hold still
+        sh=np.concatenate([spring(sh[:,i*3:i*3+3],[3.3,2.9,2.5,2.2][i],.62) for i in range(4)]+[spring(sh[:,12:],2.8,.8)],1)
+        for i in range(4):
+            br=3.2*np.sin(2*np.pi*(.23+.05*i)*t+i*1.3+2*x_)+2.0*np.sin(2*np.pi*(.61+.07*i)*t+i*.8+x_); sh[:,i*3]+=br; sh[:,i*3+1]+=br*1.25
+        sh[:,13]+=2.5*np.sin(2*np.pi*.29*t+x_); sh[:,14]+=3*np.sin(2*np.pi*.37*t+2*x_)
         n_,d_=R[...,2],R[...,0]
         X=lambda b:f'{b}_{sd}'
         # collar bone: rises a little when the hand goes above the shoulder, follows a hand reaching forward; never narrows
@@ -158,7 +164,8 @@ def solve(id,when,dur,pre,post=.75):
         # wrists stop where wrists stop: at most 62 degrees away from the forearm's own line
         fore=glob[X('lowerarm')]@ref[X('lowerarm')].T; relq=m2q(np.swapaxes(fore,1,2)@HR); relq=np.where(relq[:,3:]<0,-relq,relq); hd_=np.einsum('nij,j->ni',HR,d_); fd=u(wr-el); ang=np.arccos(np.clip((hd_*fd).sum(1),-1,1)); ex_=np.maximum(0,ang-np.radians(62)); ax_=np.cross(hd_,fd); HR=axisang_seq(u(ax_+1e-9),ex_)@HR
         glob[X('hand')]=HR@ref[X('hand')]
-        for b,g in fingers(sh,sd,T).items(): glob[b]=HR@g
+        FI=fingers(sh,sd,T); hb=np.swapaxes(W0[X('hand')]@ref[X('hand')].T,1,2); lv=np.clip(sh[:,15],0,1)[:,None]
+        for b,g in FI.items(): glob[b]=HR@slerp(np.broadcast_to(g,(T,3,3)),hb@W0[b],lv)
         for fg in FG:
             m_=Pn[X(fg+'_01')]
             if m_!=X('hand'): glob[m_]=HR@ref[m_]
