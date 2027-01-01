@@ -59,6 +59,10 @@ const VIDEO_SRC = (() => {
   const named = { original: [ORIGINAL_SRC], light: [LIGHT_SRC], '8k': [ORIGINAL_SRC, LIGHT_SRC], '4k': [COPY_SRC] };
   const asked = (params.get('video') || '').split(',').map((s) => s.trim()).filter(Boolean);
   if (asked.length) return asked.flatMap((s) => named[s.toLowerCase()] || [s]);
+  // Vision Pro: the lighter 8K only. The 2.5 GB original, loaded to disk from
+  // the moment the page opens, is too much for Safari there (it crashed on
+  // opening and on play, Jan 1 2027).
+  if (IS_VISION_PRO) return [LIGHT_SRC];
   return IS_HEADSET ? [ORIGINAL_SRC, LIGHT_SRC] : [COPY_SRC];
 })();
 const VIDEO_LAST_RESORT = IS_HEADSET && !params.get('video') ? [COPY_SRC] : [];
@@ -95,8 +99,7 @@ const SPARK_KNOBS = {
 };
 // The house is drawn sharper than the splats were, and without the blurred
 // border (Ilia, Dec 28: it showed as a rectangle fixed to the view).
-// Vision Pro gets its full recommended size: its chip has room, and the 8K video needs the pixels.
-const FB = Math.min(1.5, Math.max(0.3, num('fb', IS_VISION_PRO ? 1 : 0.8)));
+const FB = Math.min(1.5, Math.max(0.3, num('fb', 0.8)));
 const FFR = Math.min(1, Math.max(0, num('ffr', HOUSE ? 0 : 1)));
 const RACE_FFR = Math.min(1, Math.max(0, num('raceffr', HOUSE ? 0 : 1)));
 // Where Jane stands, in the scan's own x,z. In the room: clear floor right of
@@ -803,7 +806,7 @@ const video = new Video180({
   renderer, scene, src: VIDEO_SRC,
   edge: num('edge', 6),
   hz: params.has('hz') ? num('hz', 0) : undefined,
-  keepFrom: num('disk', 700) * 1e6,
+  keepFrom: params.has('disk') || !IS_VISION_PRO ? num('disk', 700) * 1e6 : Infinity, // Vision Pro: nothing kept on disk, only 120 MB ahead in memory
   known: [...new Set([ORIGINAL_SRC, LIGHT_SRC, COPY_SRC, ...VIDEO_SRC])],
   lastResort: VIDEO_LAST_RESORT,
 });

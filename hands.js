@@ -28,7 +28,37 @@ const TIP = JOINTS.indexOf('index-finger-tip');
 
 export const SKIN = 0xd29f82;
 
-export function createHands({ parent, color = SKIN, path = new URL('./vendor/hands/', import.meta.url).href } = {}) {
+// Vision Pro's Safari says it is a Mac; unlike a Mac it has a touch screen and WebXR.
+const VISION_PRO = typeof navigator !== 'undefined' && /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1 && 'xr' in navigator;
+
+// Vision Pro turns its joints differently from the WebXR convention the hand
+// meshes are made for (Quest's), so the fingers twisted (Ilia, Jan 1 2027:
+// "hands shape is weird"). There each bone's turn is rebuilt from where the
+// joints are, which every headset agrees on: the bone points to the next
+// joint, and it rolls with the knuckle line (the thumb and wrist: with the
+// palm). Each joint keeps the roll the mesh has in its rest pose.
+const NEXT = JOINTS.map((n, j) => (n === 'wrist' ? JOINTS.indexOf('middle-finger-phalanx-proximal') : n.endsWith('-tip') ? -1 : j + 1));
+const PREV = JOINTS.map((n, j) => (n.endsWith('-tip') ? j - 1 : -1));
+const J = (n) => JOINTS.indexOf(n);
+const W = J('wrist'), IP = J('index-finger-phalanx-proximal'), PP = J('pinky-finger-phalanx-proximal');
+const _f = new THREE.Vector3(), _r = new THREE.Vector3(), _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3();
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _m = new THREE.Matrix4();
+// The turn that the joint positions `p` give joint j, into `q`.
+function frameOf(p, j, q) {
+  if (NEXT[j] >= 0) _f.subVectors(p[NEXT[j]], p[j]); else _f.subVectors(p[j], p[PREV[j]]);
+  _f.normalize();
+  _a.subVectors(p[IP], p[W]); _b.subVectors(p[PP], p[W]);
+  const palm = j === W || JOINTS[j].startsWith('thumb');
+  if (palm) _r.crossVectors(_a, _b); else _r.subVectors(p[PP], p[IP]);
+  _z.copy(_f).negate();
+  _x.copy(_r).addScaledVector(_z, -_r.dot(_z));
+  if (_x.lengthSq() < 1e-12) _x.set(1, 0, 0).addScaledVector(_z, -_z.x);
+  _x.normalize();
+  _y.crossVectors(_z, _x);
+  return q.setFromRotationMatrix(_m.makeBasis(_x, _y, _z));
+}
+
+export function createHands({ parent, color = SKIN, path = new URL('./vendor/hands/', import.meta.url).href, rebuild = VISION_PRO } = {}) {
   const group = new THREE.Group();
   parent.add(group);
   const material = new THREE.MeshStandardMaterial({ color, roughness: 0.62, metalness: 0 });
@@ -41,7 +71,14 @@ export function createHands({ parent, color = SKIN, path = new URL('./vendor/han
     });
     root.visible = false;
     group.add(root);
-    hands[side] = { root, bones: JOINTS.map((name) => root.getObjectByName(name) || null) };
+    const bones = JOINTS.map((name) => root.getObjectByName(name) || null);
+    // Rest pose: how each bone sits against the turn its joints give it.
+    let fix = null;
+    if (rebuild && bones.every(Boolean)) {
+      const rest = bones.map((b) => b.position.clone());
+      fix = bones.map((b, j) => frameOf(rest, j, new THREE.Quaternion()).invert().multiply(b.quaternion));
+    }
+    hands[side] = { root, bones, fix };
   }))).catch((err) => console.warn('Hands: no hand meshes', err));
 
   const tips = [];
@@ -88,6 +125,7 @@ export function createHands({ parent, color = SKIN, path = new URL('./vendor/han
           if (bone) { bone.position.set(p.x, p.y, p.z); bone.quaternion.set(o.x, o.y, o.z, o.w); }
           if (j === TIP) tip.set(p.x, p.y, p.z);
         }
+        if (tracked && hand && hand.fix) for (let j = 0; j < JOINTS.length; j++) frameOf(at, j, hand.bones[j].quaternion).multiply(hand.fix[j]);
         if (!tracked || !moving(source.handedness, performance.now())) continue;
         tips.push(tip.clone().applyMatrix4(group.matrixWorld));
         seen[source.handedness] = true;
