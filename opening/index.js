@@ -139,7 +139,7 @@ export function createOpening(ctx) {
 
   const s = {
     phase: 'idle', t: 0, at: 0, started: 0, wave: 0, next: 0, ticks: 0, marked: 0,
-    site: null, onWall: false, lit: 0, landed: 0, dropped: 0, called: 0, caught: 0, taken: 0, flying: 0, entered: 0,
+    site: null, onWall: false, lit: 0, landed: 0, dropped: 0, called: 0, caught: 0, taken: 0, flying: 0, entered: 0, shut: false,
     dim: 0, dimTo: 0, lowest: 1, desk: null, grounded: null, deskAt: 0, passthrough: true, warm: 0, paper: 0, swing: 0,
     holder: null, missed: false, told: false, rushed: false, looked: false,
   };
@@ -481,7 +481,12 @@ export function createOpening(ctx) {
       grab.occlude = false;
       ctx.onEnter?.();
     }
-    if (s.entered) portal.level = 1 - smooth(since(s.entered) / 1.0);
+    // Once through, the portal closes at once (Ilia, Jan 1 2027: "close right
+    // after viewer get in"): a quick fade, then it is gone.
+    if (s.entered && !s.shut) {
+      portal.level = 1 - smooth(since(s.entered) / 0.3);
+      if (since(s.entered) >= 0.3) { s.shut = true; portal.close(); }
+    }
     if (way.gone > all - 0.004) finish();
   }
   function finish() {
@@ -621,7 +626,7 @@ export function createOpening(ctx) {
 
   function reset() {
     s.phase = 'idle';
-    Object.assign(s, { started: 0, lit: 0, landed: 0, dropped: 0, called: 0, caught: 0, taken: 0, flying: 0, entered: 0, dim: 0, dimTo: 0, desk: null, grounded: null, deskAt: 0, warm: 0, paper: 0, holder: null, missed: false, site: null, ticks: 0, told: false, rushed: false, looked: false });
+    Object.assign(s, { started: 0, lit: 0, landed: 0, dropped: 0, called: 0, caught: 0, taken: 0, flying: 0, entered: 0, shut: false, dim: 0, dimTo: 0, desk: null, grounded: null, deskAt: 0, warm: 0, paper: 0, holder: null, missed: false, site: null, ticks: 0, told: false, rushed: false, looked: false });
     seen = false; px = 0;
     scan.end();
     scan = scanMake();

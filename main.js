@@ -52,9 +52,11 @@ const FLY_SPEED = num('speed', 0.3); // m/s, constant
 const ORIGINAL_SRC = 'https://raw.githubusercontent.com/Rubyspot/-100-000/video-8k/titles/';
 const LIGHT_SRC = `${ORIGINAL_SRC}light/`;
 const COPY_SRC = './video-titles/';
+// 5760x2880 HEVC 40 Mbit/s, for Vision Pro, whose Safari crashes on the 8K ones (Jan 1 2027); ?video=6k.
+const SIXK_SRC = `${ORIGINAL_SRC}6k/`;
 const IS_HEADSET = /OculusBrowser|Quest/i.test(navigator.userAgent) || IS_VISION_PRO;
 const VIDEO_SRC = (() => {
-  const named = { original: [ORIGINAL_SRC], light: [LIGHT_SRC], '8k': [ORIGINAL_SRC, LIGHT_SRC], '4k': [COPY_SRC] };
+  const named = { original: [ORIGINAL_SRC], light: [LIGHT_SRC], '8k': [ORIGINAL_SRC, LIGHT_SRC], '4k': [COPY_SRC], '6k': [SIXK_SRC] };
   const asked = (params.get('video') || '').split(',').map((s) => s.trim()).filter(Boolean);
   if (asked.length) return asked.flatMap((s) => named[s.toLowerCase()] || [s]);
   // Vision Pro: the 4K. Safari there crashed as the 8K ones started (Jan 1
@@ -804,7 +806,7 @@ const video = new Video180({
   edge: num('edge', 6),
   hz: params.has('hz') ? num('hz', 0) : undefined,
   keepFrom: params.has('disk') || !IS_VISION_PRO ? num('disk', 700) * 1e6 : Infinity, // Vision Pro: nothing kept on disk, only 120 MB ahead in memory
-  known: [...new Set([ORIGINAL_SRC, LIGHT_SRC, COPY_SRC, ...VIDEO_SRC])],
+  known: [...new Set([ORIGINAL_SRC, LIGHT_SRC, COPY_SRC, SIXK_SRC, ...VIDEO_SRC])],
   lastResort: VIDEO_LAST_RESORT,
 });
 video.ready.catch((err) => console.warn('Video not available:', err.message || err));
@@ -1127,17 +1129,18 @@ function eyesInWorld() {
 }
 
 const rigStart = new THREE.Vector3(); // where the player's space stands when the flight begins
-// Vision Pro, seated: the eyes are lifted to about Jane's waist (Ilia, Jan 1
-// 2027), by moving the headset's floor down, so head, hands and everything
-// read from the headset move together. Standing, or on Quest: nothing.
-// ?seat=1.1 sets the height in metres, ?seat=0 turns it off.
-const SEAT_EYE = num('seat', IS_VISION_PRO ? 1.1 : 0);
+// Vision Pro, seated: the eyes are lifted (Ilia, Jan 1 2027: seated they were
+// at about Jane's waist, too low), by up to 35 cm toward 1.45 m, by moving the
+// headset's floor down, so head, hands and everything read from the headset
+// move together. Standing, or on Quest: nothing. ?seat=1.45 sets the height
+// in metres, ?seat=0 turns it off.
+const SEAT_EYE = num('seat', IS_VISION_PRO ? 1.45 : 0);
 const seat = { base: null, lift: 0 };
 function seatLift(eyeY) {
   if (!SEAT_EYE || !renderer.xr.isPresenting || !window.XRRigidTransform) return 0;
   const raw = eyeY - seat.lift;
   if (!seat.base) seat.base = renderer.xr.getReferenceSpace();
-  seat.lift = Math.max(0, SEAT_EYE - raw);
+  seat.lift = Math.min(0.35, Math.max(0, SEAT_EYE - raw));
   renderer.xr.setReferenceSpace(seat.lift ? seat.base.getOffsetReferenceSpace(new XRRigidTransform({ x: 0, y: -seat.lift, z: 0 })) : seat.base);
   return seat.lift - (eyeY - raw);
 }

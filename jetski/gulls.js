@@ -16,6 +16,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { GullVoice } from '../audio.js';
 import { SKY_SAMPLE_GLSL } from './sky.js';
+import { IS_VISION_PRO } from '../device.js';
 
 const asset = (path) => new URL(path, import.meta.url).href;
 export const MAX_COMBO = 10;
@@ -287,6 +288,8 @@ export function createGulls({ scene, world, ocean, sky, listener, billWidth = BI
     fragmentShader: 'uniform sampler2D map; varying float vFade; void main() { vec4 c = texture2D(map, gl_PointCoord); gl_FragColor = vec4(c.rgb, c.a * 0.9 * vFade); }',
   }));
   glow.frustumCulled = false;
+  // Vision Pro's Safari draws these point sprites as hard dots (Ilia, Jan 1 2027): no halo there.
+  glow.visible = !IS_VISION_PRO;
   const _view = new THREE.Vector2();
   glow.onBeforeRender = (renderer, _scene, camera) => {
     glowUniforms.viewH.value = camera.viewport ? camera.viewport.w : renderer.getDrawingBufferSize(_view).y;
