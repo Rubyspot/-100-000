@@ -10,6 +10,7 @@
 //   house.move: { tick(dt, blocked), stop() }: teleport and walking in VR
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { IS_VISION_PRO } from '../device.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 export const JANE_AT = new THREE.Vector3(-1.65, 0, -1.7), START = new THREE.Vector3(-0.827, 0, 0.977); // beside the red table; where the flight ends, straight in through the open doorway, facing her
@@ -196,7 +197,7 @@ const beamTime = { value: 0 };
     vertexShader: `uniform float t; varying float vA; void main() { float s = fract(sin(dot(position, vec3(12.9, 78.2, 37.7))) * 43758.5) * 6.283;
       vec3 q = position + .05 * vec3(sin(t * .31 + s), sin(t * .23 + s * 2.), cos(t * .27 + s * 3.)); vec4 w = modelViewMatrix * vec4(q, 1.); vA = .35 + .35 * sin(t * .9 + s * 5.); gl_Position = projectionMatrix * w; gl_PointSize = clamp(7. / -w.z, 1.5, 7.); }`,
     fragmentShader: `uniform vec3 col; varying float vA; void main() { float d = length(gl_PointCoord - .5) * 2.; gl_FragColor = vec4(col * vA * smoothstep(1., .2, d), 1.); }` }));
-  motes.renderOrder = 4; shafts.add(motes);
+  motes.renderOrder = 4; if (!IS_VISION_PRO) shafts.add(motes); // Vision Pro's Safari draws them as hard dots (Ilia, Jan 1 2027)
   scene.add(shafts);
 }
 
