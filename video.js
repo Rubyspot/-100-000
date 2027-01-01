@@ -810,7 +810,11 @@ export class Video180 {
           uniform sampler2D map; uniform float offset; varying vec2 vUv;
           void main() {
             // Seen from inside, u runs right to left; flip it.
-            gl_FragColor = texture2D(map, vec2((1.0 - vUv.x) * 0.5 + offset, vUv.y));
+            // three keeps video frames as they come (sRGB, no GPU decode) and
+            // only its own materials decode them, so decode here, or the
+            // output step brightens them twice and the picture looks washed
+            // out (Vision Pro, where there is no media layer; Jan 1 2027).
+            gl_FragColor = sRGBTransferEOTF(texture2D(map, vec2((1.0 - vUv.x) * 0.5 + offset, vUv.y)));
             #include <colorspace_fragment>
           }`,
       }));
