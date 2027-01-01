@@ -15,6 +15,7 @@
 // is the last pose from before it was lost.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { IS_VISION_PRO as VISION_PRO } from './device.js';
 
 export const JOINTS = ['wrist', 'thumb-metacarpal', 'thumb-phalanx-proximal', 'thumb-phalanx-distal', 'thumb-tip',
   'index-finger-metacarpal', 'index-finger-phalanx-proximal', 'index-finger-phalanx-intermediate', 'index-finger-phalanx-distal', 'index-finger-tip',
@@ -28,8 +29,6 @@ const TIP = JOINTS.indexOf('index-finger-tip');
 
 export const SKIN = 0xd29f82;
 
-// Vision Pro's Safari says it is a Mac; unlike a Mac it has a touch screen and WebXR.
-const VISION_PRO = typeof navigator !== 'undefined' && /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1 && 'xr' in navigator;
 
 // Vision Pro turns its joints differently from the WebXR convention the hand
 // meshes are made for (Quest's), so the fingers twisted (Ilia, Jan 1 2027:

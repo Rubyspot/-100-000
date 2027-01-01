@@ -5,6 +5,7 @@
 // sun and sky colours light the rocks, sand and palms, and far things fade
 // into the sky's own colour along the horizon (applyHaze).
 import * as THREE from 'three';
+import { IS_VISION_PRO } from '../device.js';
 
 // Low sun, 8 degrees up, ahead and a little to the left of the start
 // straight (+X): a long road of glitter toward it, warm light on every face
@@ -121,7 +122,8 @@ const BAKE_FRAG = /* glsl */`
 export function createSky(renderer) {
   // Half-float keeps the bright cloud tops; fall back to 8-bit where the
   // headset can't render to it.
-  const canFloat = renderer.extensions.has('EXT_color_buffer_half_float') || renderer.extensions.has('EXT_color_buffer_float');
+  // (Vision Pro: 8-bit, one less thing that can leave it without a sky.)
+  const canFloat = !IS_VISION_PRO && (renderer.extensions.has('EXT_color_buffer_half_float') || renderer.extensions.has('EXT_color_buffer_float'));
   const target = new THREE.WebGLRenderTarget(2048, 512, {
     type: canFloat ? THREE.HalfFloatType : THREE.UnsignedByteType,
     generateMipmaps: true,
@@ -166,10 +168,16 @@ export function createSky(renderer) {
     new THREE.SphereGeometry(5000, 48, 24),
     new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
+      defines: IS_VISION_PRO ? { ON_FAR_PLANE: '' } : {},
       uniforms,
       vertexShader: /* glsl */`
         varying vec3 vDir;
-        void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+        void main() {
+          vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          #ifdef ON_FAR_PLANE
+          gl_Position.z = gl_Position.w * 0.99999; // drawn at the far plane, however near Safari keeps it
+          #endif
+        }`,
       fragmentShader: SKY_SAMPLE_GLSL + /* glsl */`
         varying vec3 vDir;
         void main() {
