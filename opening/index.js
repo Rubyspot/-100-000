@@ -153,7 +153,11 @@ export function createOpening(ctx) {
   // ---------- 1. the scan ----------
 
   function beginScan(f) {
-    s.passthrough = !!f.session && f.session.environmentBlendMode !== 'opaque';
+    // Passthrough only where the session says so: Vision Pro's Safari doesn't
+    // say (no environmentBlendMode), and there the depth-only hands showed as
+    // black skeletons over an empty room (Ilia, Jan 1 2027).
+    const blend = f.session?.environmentBlendMode;
+    s.passthrough = blend === 'alpha-blend' || blend === 'additive';
     quiet.visible = !s.passthrough;
     grab.occlude = s.passthrough; // until the portal is behind the player: the page draws hands from there
     if (!s.passthrough) {

@@ -59,13 +59,12 @@ const VIDEO_SRC = (() => {
   const named = { original: [ORIGINAL_SRC], light: [LIGHT_SRC], '8k': [ORIGINAL_SRC, LIGHT_SRC], '4k': [COPY_SRC] };
   const asked = (params.get('video') || '').split(',').map((s) => s.trim()).filter(Boolean);
   if (asked.length) return asked.flatMap((s) => named[s.toLowerCase()] || [s]);
-  // Vision Pro: the lighter 8K only. The 2.5 GB original, loaded to disk from
-  // the moment the page opens, is too much for Safari there (it crashed on
-  // opening and on play, Jan 1 2027).
-  if (IS_VISION_PRO) return [LIGHT_SRC];
+  // Vision Pro: the 4K. Safari there crashed as the 8K ones started (Jan 1
+  // 2027, both the original and the lighter one); ?video=light tries the 8K.
+  if (IS_VISION_PRO) return [COPY_SRC];
   return IS_HEADSET ? [ORIGINAL_SRC, LIGHT_SRC] : [COPY_SRC];
 })();
-const VIDEO_LAST_RESORT = IS_HEADSET && !params.get('video') ? [COPY_SRC] : [];
+const VIDEO_LAST_RESORT = IS_HEADSET && !IS_VISION_PRO && !params.get('video') ? [COPY_SRC] : [];
 // The world past the portal: the room scan, 400k splats (Ilia, Nov 16), its
 // floor lifted 7 cm to meet the real one. Ilia, Nov 18: "back to room splat".
 // ?world=stage is his "Home outside" splat of the same day instead: two bamboo
@@ -946,6 +945,17 @@ function stopMusic(now = false) {
     if (now) { s.now = 0; s.el.volume = 0; s.el.pause(); }
   }
 }
+// Safari (Vision Pro) stops sound now and then: the page's audio is
+// "interrupted" when the video or another player takes over, and a song
+// paused that way may not start again without a touch. Every touch and pinch
+// starts them again; on Quest nothing is ever stopped, so this does nothing there.
+function keepSoundAlive() {
+  const ctx = listener.context;
+  if (ctx.state !== 'running' && ctx.state !== 'closed') ctx.resume().catch(() => {});
+  for (const s of songs) if (s.target > 0 && s.el.paused) s.el.play().catch(() => {});
+}
+listener.context.addEventListener?.('statechange', () => { if (listener.context.state === 'interrupted' || listener.context.state === 'suspended') keepSoundAlive(); });
+addEventListener('pointerdown', keepSoundAlive);
 function updateMusic(dt) {
   const talking = window.__jane?.st?.talking;
   for (const s of songs) {
@@ -1861,7 +1871,7 @@ async function enterXr() {
     // Pinch (select) with either hand replays once the sequence has finished.
     // Pinch while pointing at the ball also plays.
     selectingNow.clear();
-    session.addEventListener('selectstart', (e) => selectingNow.add(e.inputSource));
+    session.addEventListener('selectstart', (e) => { selectingNow.add(e.inputSource); keepSoundAlive(); });
     session.addEventListener('selectend', (e) => selectingNow.delete(e.inputSource));
     session.addEventListener('select', (e) => {
       if (raceBox.on) return; // the race has its own controls
