@@ -814,10 +814,22 @@ export class Video180 {
     this.ready = this.load();
 
     // Fallback: half sphere, one per eye (camera layers 1 and 2 are the eyes in WebXR).
-    let tex = steady ? steadyTexture(video) : null;
-    if (!tex) { tex = new THREE.VideoTexture(video); tex.colorSpace = THREE.SRGBColorSpace; }
-    tex.minFilter = THREE.LinearFilter;
-    tex.generateMipmaps = false;
+    const makeTex = (v) => {
+      let t = steady ? steadyTexture(v) : null;
+      if (!t) { t = new THREE.VideoTexture(v); t.colorSpace = THREE.SRGBColorSpace; }
+      t.minFilter = THREE.LinearFilter;
+      t.generateMipmaps = false;
+      return t;
+    };
+    const tex = makeTex(video);
+    this.tex = tex;
+    // The right eye's own video, for a source that comes as a pair (see pairUp).
+    const right = document.createElement('video');
+    right.crossOrigin = 'anonymous';
+    right.playsInline = true;
+    right.preload = 'auto';
+    right.muted = true;
+    this.right = { video: right, tex: null, makeTex, store: null, stream: null, on: false, holding: false };
     const geo = new THREE.SphereGeometry(30, 96, 48, Math.PI, Math.PI); // front half, centred on -Z
     // root sits on the viewer's head (update), so everything on it behaves as
     // if infinitely far away, like the media layer.
@@ -825,19 +837,20 @@ export class Video180 {
     this.eyes = [0, 0.5].map((offset, i) => {
       const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({
         side: THREE.BackSide, depthWrite: false, depthTest: false,
-        uniforms: { map: { value: tex }, offset: { value: offset } },
+        uniforms: { map: { value: tex }, offset: { value: offset }, scale: { value: 0.5 } },
         vertexShader: /* glsl */`
           varying vec2 vUv;
           void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
         fragmentShader: /* glsl */`
-          uniform sampler2D map; uniform float offset; varying vec2 vUv;
+          uniform sampler2D map; uniform float offset; uniform float scale; varying vec2 vUv;
           void main() {
             // Seen from inside, u runs right to left; flip it.
             // three keeps video frames as they come (sRGB, no GPU decode) and
             // only its own materials decode them, so decode here, or the
             // output step brightens them twice and the picture looks washed
             // out (Vision Pro, where there is no media layer; Jan 1 2027).
-            gl_FragColor = sRGBTransferEOTF(texture2D(map, vec2((1.0 - vUv.x) * 0.5 + offset, vUv.y)));
+            // scale 0.5: one half of a side-by-side picture; 1: a picture per eye (pair).
+            gl_FragColor = sRGBTransferEOTF(texture2D(map, vec2((1.0 - vUv.x) * scale + offset, vUv.y)));
             #include <colorspace_fragment>
           }`,
       }));
@@ -896,6 +909,7 @@ export class Video180 {
       // Nothing can play (any more): back to the room.
       onDead: () => this.stop(),
       onSource: (source, notes) => {
+        this.pairUp(source);
         this.label = source.manifest.label || '';
         this.fps = source.manifest.fps || 60;
         this.passed = notes;
@@ -914,27 +928,81 @@ export class Video180 {
       },
     });
     await sources.init();
+    // A source that comes as a pair (manifest.right: the right eye's folder)
+    // needs that folder too; without it, it can't play.
+    await Promise.all(sources.sources.map(async (src, i) => {
+      if (!src.manifest.right) return;
+      try {
+        const base = new URL(src.manifest.right, new URL(src.base, location.href)).href;
+        const r = await fetch(base + 'manifest.json');
+        if (!r.ok) throw new Error(`${r.status} for the right eye's manifest.json`);
+        const manifest = await r.json();
+        if (!MediaSource.isTypeSupported(manifest.mime)) throw new Error(`can't decode ${manifest.mime}`);
+        src.rightStore = new SegmentStore({ base, manifest }, { keepFrom: this.keepFrom });
+        await src.rightStore.open();
+      } catch (e) {
+        console.info('video: no right eye for', src.base, e);
+        sources.stores[i].failed = e;
+      }
+    }));
     this.sources = sources;
   }
 
+  // Two eyes, two videos (Vision Pro, Jan 1 2027): an 8K side-by-side frame
+  // crashed its Safari as it went into the page's texture, so the 8K comes as
+  // one 4000x4000 video per eye. The left one is the main video (it has the
+  // sound, and all the loading and stepping down goes by it); the right one,
+  // muted, follows it (update). A source without a pair: the right eye goes
+  // back to the right half of the one picture.
+  pairUp(source) {
+    const r = this.right;
+    if (r.stream) { r.stream.detach(); r.stream = null; }
+    if (r.store && r.store !== source.rightStore) r.store.rest();
+    r.store = source.rightStore || null;
+    r.on = !!r.store;
+    if (r.on) {
+      if (!r.tex) r.tex = r.makeTex(r.video);
+      const t = this.video.currentTime || 0;
+      r.store.go(r.store.segAt(t));
+      r.stream = streamSource(r.video, r.store, t, (err) => {
+        console.warn('video: the right eye stopped working', err);
+        // The pair is broken: the main video's source is marked failed, and
+        // the next one takes over.
+        const i = this.sources?.cur ?? -1;
+        if (i >= 0) { this.sources.stores[i].failed = err; if (!this.sources.stepDown('failed')) this.stop(); }
+      });
+    }
+    const [L, R] = this.eyes.map((m) => m.material.uniforms);
+    L.map.value = this.tex; L.scale.value = r.on ? 1 : 0.5; L.offset.value = 0;
+    R.map.value = r.on ? r.tex : this.tex; R.scale.value = r.on ? 1 : 0.5; R.offset.value = r.on ? 0 : 0.5;
+  }
+
   // Start loading the video ahead of time (once the page has what it needs to start).
-  preload() { this.ready.then(() => this.sources?.loadAhead(), () => {}); }
+  preload() {
+    this.ready.then(() => {
+      this.sources?.loadAhead();
+      // The pair's right eye loads alongside the left.
+      this.sources?.sources.find((s, i) => this.sources.usable(i))?.rightStore?.go(0);
+    }, () => {});
+  }
   // Play was pressed: pick the source and start filling the player.
   prime() { this.sources?.prime(); }
 
   // Call inside a user gesture (the Enter button) so later play() calls are allowed with sound.
   unlock() {
     if (this.playing) return;
-    const v = this.video, p = v.play();
-    if (p) p.catch(() => {});
-    v.pause();
+    for (const v of [this.video, this.right.video]) {
+      const p = v.play();
+      if (p) p.catch(() => {});
+      v.pause();
+    }
   }
 
   makeLayer() {
     const { renderer, video } = this;
     const session = renderer.xr.getSession();
     this.dropLayer();
-    if (!(session && window.XRMediaBinding && session.renderState.layers && this.layerPose)) return false;
+    if (this.right.on || !(session && window.XRMediaBinding && session.renderState.layers && this.layerPose)) { this.eyes.forEach((m) => { m.visible = true; }); return false; }
     try {
       const binding = new XRMediaBinding(session);
       const { p, q } = this.layerPose;
@@ -1037,8 +1105,8 @@ export class Video180 {
   get duration() { return Number.isFinite(this.video.duration) ? this.video.duration : 0; }
   togglePause() {
     if (!this.playing) return;
-    if (this.video.paused) this.video.play().catch(() => {});
-    else this.video.pause();
+    if (this.video.paused && !this.right.holding) this.video.play().catch(() => {});
+    else { this.right.holding = false; this.video.pause(); }
   }
   seekBy(seconds) {
     if (!this.playing) return;
@@ -1057,8 +1125,30 @@ export class Video180 {
     // loaded stays, for a replay and for the next visit.
     if (this.sources) this.sources.release();
     else this.video.currentTime = 0;
+    const r = this.right;
+    r.video.pause();
+    if (r.stream) { r.stream.detach(); r.stream = null; }
+    r.store?.rest();
+    r.on = false; r.holding = false;
     this.root.visible = false;
     this.onEnded?.();
+  }
+
+  // The right eye keeps to the left one: same play or pause, same moment.
+  // Small drift is taken up by running it a little faster or slower, a big
+  // one by a jump. When it has nothing to show yet the left one waits for it
+  // (holding), so the eyes never show different moments.
+  follow() {
+    const L = this.video, r = this.right, R = r.video;
+    const d = (L.currentTime || 0) - (R.currentTime || 0);
+    const userPaused = L.paused && !r.holding;
+    if (userPaused) { if (!R.paused) R.pause(); return; }
+    if (Math.abs(d) > 0.25 && !R.seeking) R.currentTime = L.currentTime + (L.paused ? 0 : 0.05);
+    R.playbackRate = Math.abs(d) < 0.008 ? 1 : 1 + Math.max(-0.05, Math.min(0.05, d * 1.5));
+    const ready = R.readyState >= 3 && !R.seeking;
+    if (!ready && !L.paused && L.currentTime > 0.03) { r.holding = true; L.pause(); }
+    else if (ready && r.holding) { r.holding = false; L.play().catch(() => {}); }
+    if (!L.paused && R.paused && ready) R.play().catch(() => {});
   }
 
   // Each frame. head: the viewer's head (camera) object.
@@ -1070,6 +1160,7 @@ export class Video180 {
     });
     const t = now(), dt = Math.min(0.1, t - this.lastT);
     this.lastT = t;
+    if (this.right.on && this.playing) this.follow();
     if (this.root.visible) {
       if (head) this.root.position.setFromMatrixPosition(head.matrixWorld);
       // The curtain lifts once the video is moving.
