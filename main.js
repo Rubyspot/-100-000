@@ -52,11 +52,13 @@ const FLY_SPEED = num('speed', 0.3); // m/s, constant
 const ORIGINAL_SRC = 'https://raw.githubusercontent.com/Rubyspot/-100-000/video-8k/titles/';
 const LIGHT_SRC = `${ORIGINAL_SRC}light/`;
 const COPY_SRC = './video-titles/';
-// 5760x2880 HEVC 40 Mbit/s, for Vision Pro, whose Safari crashes on the 8K ones (Jan 1 2027); ?video=6k.
-const SIXK_SRC = `${ORIGINAL_SRC}6k/`;
+// Vision Pro (Jan 1 2027): its Safari crashes on an 8K side-by-side frame, so
+// the 8K comes as two 4000x4000 60 fps videos, one per eye, played in step
+// (video.js pairUp); ?video=eyes. Left has the sound and names the right folder.
+const EYES_SRC = `${ORIGINAL_SRC}eyes/left/`;
 const IS_HEADSET = /OculusBrowser|Quest/i.test(navigator.userAgent) || IS_VISION_PRO;
 const VIDEO_SRC = (() => {
-  const named = { original: [ORIGINAL_SRC], light: [LIGHT_SRC], '8k': [ORIGINAL_SRC, LIGHT_SRC], '4k': [COPY_SRC], '6k': [SIXK_SRC] };
+  const named = { original: [ORIGINAL_SRC], light: [LIGHT_SRC], '8k': [ORIGINAL_SRC, LIGHT_SRC], '4k': [COPY_SRC], eyes: [EYES_SRC] };
   const asked = (params.get('video') || '').split(',').map((s) => s.trim()).filter(Boolean);
   if (asked.length) return asked.flatMap((s) => named[s.toLowerCase()] || [s]);
   // Vision Pro: the 4K. Safari there crashed as the 8K ones started (Jan 1
@@ -64,7 +66,7 @@ const VIDEO_SRC = (() => {
   if (IS_VISION_PRO) return [COPY_SRC];
   return IS_HEADSET ? [ORIGINAL_SRC, LIGHT_SRC] : [COPY_SRC];
 })();
-const VIDEO_LAST_RESORT = IS_HEADSET && !IS_VISION_PRO && !params.get('video') ? [COPY_SRC] : [];
+const VIDEO_LAST_RESORT = (IS_HEADSET && !IS_VISION_PRO && !params.get('video')) || (IS_VISION_PRO && params.get('video') === 'eyes') ? [COPY_SRC] : [];
 // The world past the portal: the room scan, 400k splats (Ilia, Nov 16), its
 // floor lifted 7 cm to meet the real one. Ilia, Nov 18: "back to room splat".
 // ?world=stage is his "Home outside" splat of the same day instead: two bamboo
@@ -806,7 +808,7 @@ const video = new Video180({
   edge: num('edge', 6),
   hz: params.has('hz') ? num('hz', 0) : undefined,
   keepFrom: params.has('disk') || !IS_VISION_PRO ? num('disk', 700) * 1e6 : Infinity, // Vision Pro: nothing kept on disk, only 120 MB ahead in memory
-  known: [...new Set([ORIGINAL_SRC, LIGHT_SRC, COPY_SRC, SIXK_SRC, ...VIDEO_SRC])],
+  known: [...new Set([ORIGINAL_SRC, LIGHT_SRC, COPY_SRC, EYES_SRC, `${ORIGINAL_SRC}eyes/right/`, ...VIDEO_SRC])],
   lastResort: VIDEO_LAST_RESORT,
 });
 video.ready.catch((err) => console.warn('Video not available:', err.message || err));
