@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>$100,000 · WebGPU shell test</title>
+<base href="../">
+<style>
+  @font-face { font-family: Fredoka; font-weight: 600; src: url(./jetski/assets/fonts/fredoka-latin-600-normal.woff2) format('woff2'); }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0c1a24 url(./assets/start.jpg) center / cover; font: 15px/1.45 system-ui, sans-serif; color: #f3f7fa; }
+  canvas { display: block; position: fixed; inset: 0; }
+  #ui { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); width: min(560px, calc(100vw - 32px)); padding: 16px 18px; border-radius: 18px; background: rgba(8, 20, 30, 0.72); backdrop-filter: blur(8px); }
+  h1 { font: 600 22px Fredoka, system-ui, sans-serif; margin: 0 0 6px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+  button, select { font: inherit; border-radius: 10px; border: 0; padding: 8px 14px; }
+  button { background: #ff4fa3; color: white; font-weight: 600; cursor: pointer; }
+  button:disabled { background: #556; cursor: default; }
+  button.plain { background: #2c4050; }
+  #status { opacity: 0.85; margin: 0; }
+  #hud { position: fixed; right: 10px; top: 10px; font: 12px ui-monospace, monospace; background: rgba(0, 0, 0, 0.45); padding: 4px 8px; border-radius: 8px; }
+  small { opacity: 0.7; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "./webgpu/vendor/three/three.webgpu.js",
+    "three/webgpu": "./webgpu/vendor/three/three.webgpu.js",
+    "three/tsl": "./webgpu/vendor/three/three.tsl.js",
+    "three/addons/": "./webgpu/vendor/three/addons/",
+    "@sparkjsdev/radix": "./webgpu/vendor/radix/radix.module.js"
+  }
+}
+</script>
+</head>
+<body>
+<div id="ui">
+  <h1>$100,000 · WebGPU shell test</h1>
+  <p id="status">Starting…</p>
+  <div class="row">
+    <label>Scene <select id="scene"></select></label>
+    <button id="show" class="plain">Show here</button>
+    <button id="enter" disabled>Enter VR</button>
+  </div>
+  <p><small>In the headset: B or Y switches scene, A or X starts it again; on Vision Pro, pinch and hold for a second to switch. Here: drag to look, WASD to move.</small></p>
+</div>
+<div id="hud"></div>
+<script>
+  addEventListener('error', (e) => { document.getElementById('status').textContent = 'Error: ' + (e.message || e); });
+  addEventListener('unhandledrejection', (e) => { document.getElementById('status').textContent = 'Error: ' + (e.reason?.message || e.reason); });
+</script>
+<script type="module" src="./webgpu/src/core/test-page.js"></script>
+</body>
+</html>

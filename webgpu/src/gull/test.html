@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gull test</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #20262c; color: #eee; font: 14px/1.35 system-ui, sans-serif; overflow: hidden; }
+  canvas { display: block; }
+  #ui { position: fixed; left: 10px; top: 10px; background: #000a; padding: 10px 12px; border-radius: 10px; max-width: 330px; }
+  #ui button, #ui select { font: inherit; margin: 2px 2px 2px 0; padding: 5px 9px; border-radius: 7px; border: 0; background: #ffc61a; color: #111; cursor: pointer; }
+  #ui select { background: #eee; }
+  #stats { margin-top: 6px; font: 12px/1.3 ui-monospace, monospace; white-space: pre; color: #cfe; }
+  #ui h1 { font-size: 15px; margin: 0 0 6px; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "../../vendor/three/three.webgpu.js",
+  "three/webgpu": "../../vendor/three/three.webgpu.js",
+  "three/tsl": "../../vendor/three/three.tsl.js",
+  "three/addons/": "../../vendor/three/addons/"
+} }
+</script>
+</head>
+<body>
+<div id="ui">
+  <h1>Herring gull test</h1>
+  <div>
+    <button id="demo">Play the catch</button>
+    <button id="sound">Sound on</button>
+    <button id="xr" hidden>Enter VR</button>
+  </div>
+  <div>
+    Clip <select id="clip"></select>
+    View <select id="view"><option>orbit</option><option>face</option><option>side</option><option>below</option><option>above</option></select>
+  </div>
+  <div>
+    <button data-say="catch">Catch, catch!</button><button data-say="catch2">Catch it!</button>
+    <button data-say="call">Call</button><button data-say="laugh">Laugh</button><button data-say="chatter">Chatter</button>
+    <button id="click">Beak click</button>
+  </div>
+  <div id="stats"></div>
+</div>
+<script type="module" src="./test.js"></script>
+</body>
+</html>

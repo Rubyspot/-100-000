@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!-- The mixed reality opening on its own, with a plain beach behind the
+     portal in place of Jane's world: for tests and tuning. The real thing
+     starts from webgpu/index.html. Relative URLs are from the site's root. -->
+<base href="../../../">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>$100,000 · the opening on its own</title>
+<style>
+  body { margin: 0; background: #14090f; color: #fff6e0; font: 600 16px/1.4 system-ui, sans-serif; overflow: hidden; }
+  canvas { display: block; }
+  #ui { position: fixed; left: 24px; top: 24px; max-width: 22rem; }
+  #ui[hidden] { display: none; }
+  button { font: inherit; font-size: 1.1rem; padding: 12px 22px; border: 0; border-radius: 999px; background: #ffd23f; color: #2a1030; cursor: pointer; }
+  button:disabled { opacity: .5; }
+  p { margin: 12px 0 0; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "./webgpu/vendor/three/three.webgpu.js",
+  "three/webgpu": "./webgpu/vendor/three/three.webgpu.js",
+  "three/tsl": "./webgpu/vendor/three/three.tsl.js",
+  "three/addons/": "./webgpu/vendor/three/addons/"
+} }
+</script>
+</head>
+<body>
+<div id="ui"><button id="go" disabled>Loading</button><p id="note"></p></div>
+<script type="module" src="./webgpu/src/opening/demo.js"></script>
+</body>
+</html>
