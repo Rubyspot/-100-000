@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vision Pro video test</title>
+<style>
+  body { font: 18px/1.45 -apple-system, system-ui, sans-serif; background: #111; color: #eee; margin: 24px; max-width: 900px; }
+  h1 { font-size: 24px; margin: 0 0 8px; }
+  button { font: inherit; font-size: 20px; padding: 12px 22px; margin: 6px 8px 6px 0; border-radius: 12px; border: 0; background: #f7c948; color: #111; cursor: pointer; }
+  button:disabled { opacity: .4; }
+  table { border-collapse: collapse; width: 100%; margin: 12px 0; }
+  td { padding: 6px 8px; border-bottom: 1px solid #333; vertical-align: top; }
+  .ok { color: #6ee07a; } .bad { color: #ff6b6b; font-weight: 600; } .run { color: #f7c948; }
+  #env { font-size: 14px; color: #aaa; white-space: pre-wrap; }
+  #stage { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  #stage video, #stage canvas { width: 200px; height: 100px; background: #000; }
+</style>
+</head>
+<body>
+<h1>Vision Pro video test</h1>
+<p>Press <b>Run the tests</b> and wait (about a minute). Each step plays a few seconds of the music video in a different way. If the page crashes and reloads, it remembers which step it was on: press <b>Run the tests</b> again and it carries on with the next one. At the end, press <b>Test inside VR</b>. Then send a photo or screenshot of this table.</p>
+<button id="go">Run the tests</button><button id="xr" disabled>Test inside VR</button><button id="reset">Start over</button>
+<table id="out"></table>
+<div id="env"></div>
+<div id="stage"></div>
+<script type="module">
+const RAW = 'https://raw.githubusercontent.com/Rubyspot/-100-000/video-8k/titles/';
+const SRC = {
+  k4: './../video-titles/',
+  eyeL: RAW + 'eyes/left/',
+  eyeR: RAW + 'eyes/right/',
+  light: RAW + 'light/',
+  orig: RAW,
+};
+const STEPS = [
+  { id: 'a', label: '4K side by side (what plays now), on the page', srcs: ['k4'], gl: false },
+  { id: 'b', label: '8K one eye (4000×4000), on the page', srcs: ['eyeL'], gl: false },
+  { id: 'c', label: '8K both eyes (2 × 4000×4000), on the page', srcs: ['eyeL', 'eyeR'], gl: false },
+  { id: 'd', label: '8K side by side (8000×4000, light), on the page', srcs: ['light'], gl: false },
+  { id: 'e', label: '4K side by side into a 3D texture', srcs: ['k4'], gl: true },
+  { id: 'f', label: '8K one eye into a 3D texture', srcs: ['eyeL'], gl: true },
+  { id: 'g', label: '8K both eyes into 3D textures', srcs: ['eyeL', 'eyeR'], gl: true },
+  { id: 'h', label: '8K side by side into a 3D texture', srcs: ['light'], gl: true },
+];
+const KEY = 'avp-video-test-1';
+const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || { res: {} }; } catch { return { res: {} }; } };
+const save = (s) => localStorage.setItem(KEY, JSON.stringify(s));
+let st = load();
+const $ = (id) => document.getElementById(id);
+
+// A step that was running when the page went away crashed it.
+if (st.running) { st.res[st.running] = { bad: true, text: 'CRASHED (the page reloaded during this step)' }; st.running = null; save(st); }
+
+function draw() {
+  const rows = [...STEPS, { id: 'x', label: '8K both eyes into 3D textures, inside VR' }, { id: 'y', label: '4K side by side into a 3D texture, inside VR' }];
+  $('out').innerHTML = rows.map((s) => {
+    const r = st.res[s.id];
+    const cls = !r ? '' : r.run ? 'run' : r.bad ? 'bad' : 'ok';
+    return `<tr><td>${s.id.toUpperCase()}</td><td>${s.label}</td><td class="${cls}">${r ? r.text : '–'}</td></tr>`;
+  }).join('');
+  $('xr').disabled = !navigator.xr;
+}
+
+async function env() {
+  const lines = [navigator.userAgent, `touch points ${navigator.maxTouchPoints}, xr ${'xr' in navigator}, MediaSource ${!!window.MediaSource}, ManagedMediaSource ${!!window.ManagedMediaSource}`];
+  const MS = window.MediaSource || window.ManagedMediaSource;
+  for (const c of ['avc1.640034', 'hvc1.1.6.L180.B0', 'hvc1.1.6.L183.B0', 'hvc1.1.6.L186.B0']) lines.push(`${c}: ${MS ? MS.isTypeSupported(`video/mp4; codecs="${c}"`) : 'n/a'}`);
+  const gl = document.createElement('canvas').getContext('webgl2');
+  if (gl) lines.push(`max texture ${gl.getParameter(gl.MAX_TEXTURE_SIZE)}, renderer ${gl.getParameter(gl.RENDERER)}`);
+  if (navigator.xr) lines.push(`immersive-vr ${await navigator.xr.isSessionSupported('immersive-vr').catch(() => 'err')}`);
+  $('env').textContent = lines.join('\n');
+}
+
+// A few seconds of a source, fed to a video element with Media Source Extensions.
+async function feed(video, base, from = 10, count = 3) {
+  const m = await (await fetch(base + 'manifest.json')).json();
+  const MS = window.MediaSource || window.ManagedMediaSource;
+  const ms = new MS();
+  video.disableRemotePlayback = true;
+  video.src = URL.createObjectURL(ms);
+  await new Promise((r) => ms.addEventListener('sourceopen', r, { once: true }));
+  const sb = ms.addSourceBuffer(m.mime);
+  const add = async (url) => { const b = await (await fetch(url)).arrayBuffer(); sb.appendBuffer(b); await new Promise((r) => sb.addEventListener('updateend', r, { once: true })); };
+  await add(base + m.init);
+  for (let i = from; i < from + count; i++) await add(base + m.segments[i]);
+  video.currentTime = m.starts ? m.starts[from] + 0.05 : from * 2;
+  return m;
+}
+
+function makeVideo() {
+  const v = document.createElement('video');
+  v.muted = true; v.playsInline = true; v.crossOrigin = 'anonymous';
+  $('stage').append(v);
+  return v;
+}
+
+// Each new frame of each video goes into its own WebGL texture, as the site does.
+function glUpload(videos) {
+  const c = document.createElement('canvas'); c.width = 400; c.height = 200; $('stage').append(c);
+  const gl = c.getContext('webgl2');
+  const texs = videos.map(() => gl.createTexture());
+  let uploads = 0, errors = 0, stop = false;
+  videos.forEach((v, i) => {
+    const frame = () => {
+      if (stop) return;
+      gl.bindTexture(gl.TEXTURE_2D, texs[i]);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, v);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      if (gl.getError()) errors++;
+      uploads++;
+      v.requestVideoFrameCallback(frame);
+    };
+    v.requestVideoFrameCallback(frame);
+  });
+  return { get uploads() { return uploads; }, get errors() { return errors; }, end() { stop = true; texs.forEach((t) => gl.deleteTexture(t)); gl.getExtension('WEBGL_lose_context')?.loseContext(); } };
+}
+
+async function runStep(s) {
+  st.running = s.id; st.res[s.id] = { run: true, text: 'running…' }; save(st); draw();
+  await new Promise((r) => setTimeout(r, 300)); // the note is on disk before anything heavy starts
+  const videos = s.srcs.map(() => makeVideo());
+  let up = null;
+  try {
+    const ms = await Promise.all(videos.map((v, i) => feed(v, SRC[s.srcs[i]])));
+    if (s.gl) up = glUpload(videos);
+    const t0 = videos.map((v) => v.currentTime);
+    await Promise.all(videos.map((v) => v.play()));
+    await new Promise((r) => setTimeout(r, 5000));
+    const moved = videos.map((v, i) => (v.currentTime - t0[i]).toFixed(1));
+    const q = videos.map((v) => v.getVideoPlaybackQuality?.()).map((x) => (x ? `${x.droppedVideoFrames}/${x.totalVideoFrames} dropped` : ''));
+    const size = videos.map((v) => `${v.videoWidth}×${v.videoHeight}`);
+    st.res[s.id] = { text: `OK · ${size.join(' + ')} · played ${moved.join(' + ')} s of 5 · ${q.join(', ')}${up ? ` · ${up.uploads} uploads, ${up.errors} GL errors` : ''}` };
+    if (moved.some((m) => m < 3)) st.res[s.id].bad = true;
+    void ms;
+  } catch (e) {
+    st.res[s.id] = { bad: true, text: `error: ${e.message || e}` };
+  }
+  up?.end();
+  videos.forEach((v) => { v.pause(); v.removeAttribute('src'); v.load(); v.remove(); });
+  st.running = null; save(st); draw();
+  await new Promise((r) => setTimeout(r, 1500));
+}
+
+$('go').onclick = async () => {
+  $('go').disabled = true;
+  for (const s of STEPS) if (!st.res[s.id] || st.res[s.id].run) await runStep(s);
+  $('go').disabled = false;
+};
+$('reset').onclick = () => { st = { res: {} }; save(st); draw(); };
+
+// Inside VR: the two eye videos (or the 4K) drawn into each eye's view.
+$('xr').onclick = async () => {
+  const id = st.res.x && !st.res.x.run ? 'y' : 'x';
+  const srcs = id === 'x' ? ['eyeL', 'eyeR'] : ['k4'];
+  st.running = id; st.res[id] = { run: true, text: 'running…' }; save(st); draw();
+  const videos = srcs.map(() => makeVideo());
+  let session;
+  try {
+    await Promise.all(videos.map((v, i) => feed(v, SRC[srcs[i]], 10, 4)));
+    session = await navigator.xr.requestSession('immersive-vr');
+    const c = document.createElement('canvas');
+    const gl = c.getContext('webgl2', { xrCompatible: true });
+    await gl.makeXRCompatible?.();
+    session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
+    const ref = await session.requestReferenceSpace('local');
+    const prog = gl.createProgram();
+    const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(prog, s); };
+    sh(gl.VERTEX_SHADER, '#version 300 es\nin vec2 p; out vec2 uv; void main(){ uv = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }');
+    sh(gl.FRAGMENT_SHADER, '#version 300 es\nprecision mediump float; uniform sampler2D t; uniform vec2 o; in vec2 uv; out vec4 c; void main(){ c = texture(t, vec2(uv.x * o.x + o.y, uv.y)); }');
+    gl.linkProgram(prog); gl.useProgram(prog);
+    const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(prog, 'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    const texs = videos.map(() => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); return t; });
+    const fresh = videos.map(() => false);
+    videos.forEach((v, i) => { const f = () => { fresh[i] = true; v.requestVideoFrameCallback(f); }; v.requestVideoFrameCallback(f); });
+    let uploads = 0;
+    const t0 = videos.map((v) => v.currentTime);
+    await Promise.all(videos.map((v) => v.play()));
+    const started = performance.now();
+    await new Promise((done) => {
+      const onFrame = (t, frame) => {
+        if (performance.now() - started > 6000) return done();
+        session.requestAnimationFrame(onFrame);
+        const pose = frame.getViewerPose(ref); if (!pose) return;
+        const layer = session.renderState.baseLayer;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+        videos.forEach((v, i) => { if (fresh[i]) { fresh[i] = false; gl.bindTexture(gl.TEXTURE_2D, texs[i]); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, v); uploads++; } });
+        pose.views.forEach((view, k) => {
+          const vp = layer.getViewport(view); gl.viewport(vp.x, vp.y, vp.width, vp.height);
+          const pair = texs.length === 2;
+          gl.bindTexture(gl.TEXTURE_2D, texs[pair ? k : 0]);
+          gl.uniform2f(gl.getUniformLocation(prog, 'o'), pair ? 1 : 0.5, pair ? 0 : k * 0.5);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        });
+      };
+      session.requestAnimationFrame(onFrame);
+    });
+    const moved = videos.map((v, i) => (v.currentTime - t0[i]).toFixed(1));
+    st.res[id] = { text: `OK · played ${moved.join(' + ')} s of 6 · ${uploads} uploads`, bad: moved.some((m) => m < 4) };
+  } catch (e) {
+    st.res[id] = { bad: true, text: `error: ${e.message || e}` };
+  }
+  try { await session?.end(); } catch {}
+  videos.forEach((v) => { v.pause(); v.removeAttribute('src'); v.load(); v.remove(); });
+  st.running = null; save(st); draw();
+};
+
+draw(); env();
+</script>
+</body>
+</html>
