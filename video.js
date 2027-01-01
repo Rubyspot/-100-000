@@ -756,6 +756,29 @@ class Sources {
   }
 }
 
+// Vision Pro (`steady`): three gives a video texture new storage for every
+// frame (texImage2D), 128 MB a frame at 8K, and Safari there crashed as the 8K
+// video started (Jan 1 2027). This one keeps its storage (texStorage2D once,
+// then texSubImage2D per frame) and gets new storage only when the picture's
+// size changes. Its values stay sRGB (no GPU decode), as a VideoTexture's do,
+// so the sphere's shader decodes them the same way.
+function steadyTexture(video) {
+  if (!('requestVideoFrameCallback' in video)) { const t = new THREE.VideoTexture(video); t.colorSpace = THREE.SRGBColorSpace; return t; }
+  const tex = new THREE.Texture(video);
+  tex.colorSpace = THREE.NoColorSpace;
+  const frame = () => {
+    const w = video.videoWidth, h = video.videoHeight;
+    if (w && (video.width !== w || video.height !== h)) {
+      video.width = w; video.height = h; // three sizes the storage from these
+      tex.dispose();
+    }
+    if (w) tex.needsUpdate = true;
+    video.requestVideoFrameCallback(frame);
+  };
+  video.requestVideoFrameCallback(frame);
+  return tex;
+}
+
 export class Video180 {
   // src: source folders, best first (or one video file). edge: degrees the
   // dark surround reaches into the picture. hz: display refresh rate to ask
@@ -764,7 +787,7 @@ export class Video180 {
   // every folder whose disk copy stays (others are deleted); none: all stay.
   // lastResort: folders played only if every one in src breaks or can't be
   // decoded, never because the connection is slow.
-  constructor({ renderer, scene, src, edge = 6, hz, keepFrom = DISK_MIN, known, lastResort = [] }) {
+  constructor({ renderer, scene, src, edge = 6, hz, keepFrom = DISK_MIN, known, lastResort = [], steady = false }) {
     this.renderer = renderer;
     this.src = src;
     this.lastResort = lastResort;
@@ -791,8 +814,8 @@ export class Video180 {
     this.ready = this.load();
 
     // Fallback: half sphere, one per eye (camera layers 1 and 2 are the eyes in WebXR).
-    const tex = new THREE.VideoTexture(video);
-    tex.colorSpace = THREE.SRGBColorSpace;
+    let tex = steady ? steadyTexture(video) : null;
+    if (!tex) { tex = new THREE.VideoTexture(video); tex.colorSpace = THREE.SRGBColorSpace; }
     tex.minFilter = THREE.LinearFilter;
     tex.generateMipmaps = false;
     const geo = new THREE.SphereGeometry(30, 96, 48, Math.PI, Math.PI); // front half, centred on -Z

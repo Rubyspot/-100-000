@@ -18,6 +18,7 @@ import { Video180 } from './video.js';
 import { VideoControls } from './video-controls.js';
 import { GullVoice } from './audio.js';
 import { createHands } from './hands.js';
+import { IS_VISION_PRO } from './device.js';
 import { createQuitButton } from './quit-button.js';
 import { createPlayButton } from './play-button.js';
 import { createJane } from './jane/jane.js';
@@ -51,9 +52,6 @@ const FLY_SPEED = num('speed', 0.3); // m/s, constant
 const ORIGINAL_SRC = 'https://raw.githubusercontent.com/Rubyspot/-100-000/video-8k/titles/';
 const LIGHT_SRC = `${ORIGINAL_SRC}light/`;
 const COPY_SRC = './video-titles/';
-// Vision Pro's Safari calls itself a Mac; unlike a Mac (or an iPad) it has a
-// touch screen AND WebXR, which is how it is told apart here.
-const IS_VISION_PRO = /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1 && 'xr' in navigator;
 const IS_HEADSET = /OculusBrowser|Quest/i.test(navigator.userAgent) || IS_VISION_PRO;
 const VIDEO_SRC = (() => {
   const named = { original: [ORIGINAL_SRC], light: [LIGHT_SRC], '8k': [ORIGINAL_SRC, LIGHT_SRC], '4k': [COPY_SRC] };
@@ -802,7 +800,7 @@ function makeLabel(width = 512, height = 128, size = 46) {
 // at least this many MB are kept on disk between visits. What an earlier visit
 // kept on disk for any other folder (an older video's) is deleted.
 const video = new Video180({
-  renderer, scene, src: VIDEO_SRC,
+  renderer, scene, src: VIDEO_SRC, steady: IS_VISION_PRO,
   edge: num('edge', 6),
   hz: params.has('hz') ? num('hz', 0) : undefined,
   keepFrom: params.has('disk') || !IS_VISION_PRO ? num('disk', 700) * 1e6 : Infinity, // Vision Pro: nothing kept on disk, only 120 MB ahead in memory
@@ -1129,6 +1127,20 @@ function eyesInWorld() {
 }
 
 const rigStart = new THREE.Vector3(); // where the player's space stands when the flight begins
+// Vision Pro, seated: the eyes are lifted to about Jane's waist (Ilia, Jan 1
+// 2027), by moving the headset's floor down, so head, hands and everything
+// read from the headset move together. Standing, or on Quest: nothing.
+// ?seat=1.1 sets the height in metres, ?seat=0 turns it off.
+const SEAT_EYE = num('seat', IS_VISION_PRO ? 1.1 : 0);
+const seat = { base: null, lift: 0 };
+function seatLift(eyeY) {
+  if (!SEAT_EYE || !renderer.xr.isPresenting || !window.XRRigidTransform) return 0;
+  const raw = eyeY - seat.lift;
+  if (!seat.base) seat.base = renderer.xr.getReferenceSpace();
+  seat.lift = Math.max(0, SEAT_EYE - raw);
+  renderer.xr.setReferenceSpace(seat.lift ? seat.base.getOffsetReferenceSpace(new XRRigidTransform({ x: 0, y: -seat.lift, z: 0 })) : seat.base);
+  return seat.lift - (eyeY - raw);
+}
 function startSequence() {
   // The headset hasn't drawn a frame of this session yet: no pose to go by.
   if (renderer.xr.isPresenting && !renderer.xr.getCamera().cameras.length) {
@@ -1162,6 +1174,7 @@ function startSequence() {
   anchor.rotation.set(0, yaw, 0);
   worldRoot.position.copy(anchor.position);
   worldRoot.rotation.set(0, yaw, 0);
+  headPos.y += seatLift(headPos.y);
   state.eye = THREE.MathUtils.clamp(headPos.y, 1.0, 1.9);
   placeQuit(headPos, fwd.set(0, 0, -1).applyQuaternion(anchor.quaternion));
 
@@ -1291,7 +1304,7 @@ function update(t, dt) {
     const inXr = renderer.xr.isPresenting;
     opening.update({ time: t, dt, frame: inXr ? clock.frame : null, ref: inXr ? renderer.xr.getReferenceSpace() : null, session: inXr ? renderer.xr.getSession() : null });
     if (op.on) followOpening();
-    fakeRoom.visible = !state.inside && !(inXr && opening.passthrough);
+    fakeRoom.visible = !state.inside && !inXr; // in a headset: passthrough, or black (Vision Pro, Ilia Jan 1 2027: black, not a grey room)
     hands.visible = state.inside || (inXr && !opening.passthrough);
     return;
   }
@@ -1337,7 +1350,7 @@ function update(t, dt) {
   } else {
     ringMaterial.uniforms.opacity.value = 1;
   }
-  fakeRoom.visible = (!renderer.xr.isPresenting || xrMode === 'immersive-vr') && !state.inside;
+  fakeRoom.visible = !renderer.xr.isPresenting && !state.inside; // the flat preview's stand-in room; black in Vision Pro
   hands.visible = state.inside;
 
   // Bill: flutters down from the ceiling until the gull catches it.
@@ -1888,6 +1901,7 @@ async function enterXr() {
     // card is back. 'scene:session-end' tells Jane.
     session.addEventListener('end', () => {
       state.running = false;
+      seat.base = null; seat.lift = 0;
       endOpening();
       rig.position.set(0, 0, 0);
       rig.rotation.set(0, 0, 0);
