@@ -51,7 +51,10 @@ const FLY_SPEED = num('speed', 0.3); // m/s, constant
 const ORIGINAL_SRC = 'https://raw.githubusercontent.com/Rubyspot/-100-000/video-8k/titles/';
 const LIGHT_SRC = `${ORIGINAL_SRC}light/`;
 const COPY_SRC = './video-titles/';
-const IS_HEADSET = /OculusBrowser|Quest/i.test(navigator.userAgent);
+// Vision Pro's Safari calls itself a Mac; unlike a Mac (or an iPad) it has a
+// touch screen AND WebXR, which is how it is told apart here.
+const IS_VISION_PRO = /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1 && 'xr' in navigator;
+const IS_HEADSET = /OculusBrowser|Quest/i.test(navigator.userAgent) || IS_VISION_PRO;
 const VIDEO_SRC = (() => {
   const named = { original: [ORIGINAL_SRC], light: [LIGHT_SRC], '8k': [ORIGINAL_SRC, LIGHT_SRC], '4k': [COPY_SRC] };
   const asked = (params.get('video') || '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -92,7 +95,8 @@ const SPARK_KNOBS = {
 };
 // The house is drawn sharper than the splats were, and without the blurred
 // border (Ilia, Dec 28: it showed as a rectangle fixed to the view).
-const FB = Math.min(1.5, Math.max(0.3, num('fb', 0.8)));
+// Vision Pro gets its full recommended size: its chip has room, and the 8K video needs the pixels.
+const FB = Math.min(1.5, Math.max(0.3, num('fb', IS_VISION_PRO ? 1 : 0.8)));
 const FFR = Math.min(1, Math.max(0, num('ffr', HOUSE ? 0 : 1)));
 const RACE_FFR = Math.min(1, Math.max(0, num('raceffr', HOUSE ? 0 : 1)));
 // Where Jane stands, in the scan's own x,z. In the room: clear floor right of
