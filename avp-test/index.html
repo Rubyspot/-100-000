@@ -32,7 +32,10 @@ const SRC = {
   eyeR: RAW + 'eyes/right/',
   light: RAW + 'light/',
   orig: RAW,
+  tl: RAW + 'tiletest/tl/', tr: RAW + 'tiletest/tr/', bl: RAW + 'tiletest/bl/', br: RAW + 'tiletest/br/',
 };
+// The tile test clips are 8 s long: they start at their first segment.
+const FROM = (k) => (k.length === 2 ? 0 : 10);
 const STEPS = [
   { id: 'a', label: '4K side by side (what plays now), on the page', srcs: ['k4'], gl: false },
   { id: 'b', label: '8K one eye (4000×4000), on the page', srcs: ['eyeL'], gl: false },
@@ -42,8 +45,10 @@ const STEPS = [
   { id: 'f', label: '8K one eye into a 3D texture', srcs: ['eyeL'], gl: true },
   { id: 'g', label: '8K both eyes into 3D textures', srcs: ['eyeL', 'eyeR'], gl: true },
   { id: 'h', label: '8K side by side into a 3D texture', srcs: ['light'], gl: true },
+  { id: 'i', label: '8K quarter tile (4000×2000) into a 3D texture', srcs: ['tl'], gl: true },
+  { id: 'j', label: '8K as four tiles (4 × 4000×2000) into 3D textures', srcs: ['tl', 'tr', 'bl', 'br'], gl: true },
 ];
-const KEY = 'avp-video-test-1';
+const KEY = 'avp-video-test-2';
 const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || { res: {} }; } catch { return { res: {} }; } };
 const save = (s) => localStorage.setItem(KEY, JSON.stringify(s));
 let st = load();
@@ -53,7 +58,7 @@ const $ = (id) => document.getElementById(id);
 if (st.running) { st.res[st.running] = { bad: true, text: 'CRASHED (the page reloaded during this step)' }; st.running = null; save(st); }
 
 function draw() {
-  const rows = [...STEPS, { id: 'x', label: '8K both eyes into 3D textures, inside VR' }, { id: 'y', label: '4K side by side into a 3D texture, inside VR' }];
+  const rows = [...STEPS, { id: 'x', label: '8K as four tiles, inside VR' }, { id: 'y', label: '4K side by side, inside VR' }];
   $('out').innerHTML = rows.map((s) => {
     const r = st.res[s.id];
     const cls = !r ? '' : r.run ? 'run' : r.bad ? 'bad' : 'ok';
@@ -123,7 +128,7 @@ async function runStep(s) {
   const videos = s.srcs.map(() => makeVideo());
   let up = null;
   try {
-    const ms = await Promise.all(videos.map((v, i) => feed(v, SRC[s.srcs[i]])));
+    const ms = await Promise.all(videos.map((v, i) => feed(v, SRC[s.srcs[i]], FROM(s.srcs[i]))));
     if (s.gl) up = glUpload(videos);
     const t0 = videos.map((v) => v.currentTime);
     await Promise.all(videos.map((v) => v.play()));
@@ -131,7 +136,7 @@ async function runStep(s) {
     const moved = videos.map((v, i) => (v.currentTime - t0[i]).toFixed(1));
     const q = videos.map((v) => v.getVideoPlaybackQuality?.()).map((x) => (x ? `${x.droppedVideoFrames}/${x.totalVideoFrames} dropped` : ''));
     const size = videos.map((v) => `${v.videoWidth}×${v.videoHeight}`);
-    st.res[s.id] = { text: `OK · ${size.join(' + ')} · played ${moved.join(' + ')} s of 5 · ${q.join(', ')}${up ? ` · ${up.uploads} uploads, ${up.errors} GL errors` : ''}` };
+    st.res[s.id] = { text: `OK · ${size.join(' + ')} · played ${moved.join(' + ')} s of 5 · ${q.join(', ')}${up ? ` · ${(up.uploads / videos.length / 5).toFixed(0)} uploads a second per video, ${up.errors} GL errors` : ''}` };
     if (moved.some((m) => m < 3)) st.res[s.id].bad = true;
     void ms;
   } catch (e) {
@@ -153,13 +158,15 @@ $('reset').onclick = () => { st = { res: {} }; save(st); draw(); };
 // Inside VR: the two eye videos (or the 4K) drawn into each eye's view.
 $('xr').onclick = async () => {
   const id = st.res.x && !st.res.x.run ? 'y' : 'x';
-  const srcs = id === 'x' ? ['eyeL', 'eyeR'] : ['k4'];
+  const srcs = id === 'x' ? ['tl', 'tr', 'bl', 'br'] : ['k4'];
+  // The session has to be asked for straight from the press, before anything else.
+  const asked = navigator.xr.requestSession('immersive-vr');
   st.running = id; st.res[id] = { run: true, text: 'running…' }; save(st); draw();
   const videos = srcs.map(() => makeVideo());
   let session;
   try {
-    await Promise.all(videos.map((v, i) => feed(v, SRC[srcs[i]], 10, 4)));
-    session = await navigator.xr.requestSession('immersive-vr');
+    session = await asked;
+    await Promise.all(videos.map((v, i) => feed(v, SRC[srcs[i]], FROM(srcs[i]), 3)));
     const c = document.createElement('canvas');
     const gl = c.getContext('webgl2', { xrCompatible: true });
     await gl.makeXRCompatible?.();
@@ -189,17 +196,24 @@ $('xr').onclick = async () => {
         gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
         videos.forEach((v, i) => { if (fresh[i]) { fresh[i] = false; gl.bindTexture(gl.TEXTURE_2D, texs[i]); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, v); uploads++; } });
         pose.views.forEach((view, k) => {
-          const vp = layer.getViewport(view); gl.viewport(vp.x, vp.y, vp.width, vp.height);
-          const pair = texs.length === 2;
-          gl.bindTexture(gl.TEXTURE_2D, texs[pair ? k : 0]);
-          gl.uniform2f(gl.getUniformLocation(prog, 'o'), pair ? 1 : 0.5, pair ? 0 : k * 0.5);
-          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+          const vp = layer.getViewport(view);
+          if (texs.length === 4) {
+            // This eye's half of the 8K frame: its top tile above, its bottom tile below.
+            gl.uniform2f(gl.getUniformLocation(prog, 'o'), 1, 0);
+            gl.viewport(vp.x, vp.y + vp.height / 2, vp.width, vp.height / 2); gl.bindTexture(gl.TEXTURE_2D, texs[k]); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+            gl.viewport(vp.x, vp.y, vp.width, vp.height / 2); gl.bindTexture(gl.TEXTURE_2D, texs[2 + k]); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+          } else {
+            gl.viewport(vp.x, vp.y, vp.width, vp.height);
+            gl.bindTexture(gl.TEXTURE_2D, texs[0]);
+            gl.uniform2f(gl.getUniformLocation(prog, 'o'), 0.5, k * 0.5);
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+          }
         });
       };
       session.requestAnimationFrame(onFrame);
     });
     const moved = videos.map((v, i) => (v.currentTime - t0[i]).toFixed(1));
-    st.res[id] = { text: `OK · played ${moved.join(' + ')} s of 6 · ${uploads} uploads`, bad: moved.some((m) => m < 4) };
+    st.res[id] = { text: `OK · played ${moved.join(' + ')} s of 6 · ${uploads} uploads (${(uploads / videos.length / 6).toFixed(0)} a second per video)`, bad: moved.some((m) => m < 4) };
   } catch (e) {
     st.res[id] = { bad: true, text: `error: ${e.message || e}` };
   }
