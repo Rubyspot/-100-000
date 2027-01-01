@@ -1,0 +1,20 @@
+{
+ "label": "sbs",
+ "mime": "video/mp4; codecs=\"hvc1.1.6.L186.B0\"",
+ "init": "init.mp4",
+ "segments": [
+  "seg000.m4s",
+  "seg001.m4s",
+  "seg002.m4s",
+  "seg003.m4s"
+ ],
+ "starts": [
+  0.016,
+  2.016,
+  4.016,
+  6.016
+ ],
+ "duration": 8.0327,
+ "bytes": 130485279,
+ "fps": 60
+}
