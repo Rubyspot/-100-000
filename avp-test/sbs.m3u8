@@ -1,0 +1,15 @@
+#EXTM3U
+#EXT-X-VERSION:7
+#EXT-X-TARGETDURATION:2
+#EXT-X-MEDIA-SEQUENCE:0
+#EXT-X-PLAYLIST-TYPE:VOD
+#EXT-X-MAP:URI="https://raw.githubusercontent.com/Rubyspot/-100-000/video-8k/titles/tiletest/sbs/init.mp4"
+#EXTINF:2.000000,
+https://raw.githubusercontent.com/Rubyspot/-100-000/video-8k/titles/tiletest/sbs/seg000.m4s
+#EXTINF:2.000000,
+https://raw.githubusercontent.com/Rubyspot/-100-000/video-8k/titles/tiletest/sbs/seg001.m4s
+#EXTINF:2.000000,
+https://raw.githubusercontent.com/Rubyspot/-100-000/video-8k/titles/tiletest/sbs/seg002.m4s
+#EXTINF:2.016667,
+https://raw.githubusercontent.com/Rubyspot/-100-000/video-8k/titles/tiletest/sbs/seg003.m4s
+#EXT-X-ENDLIST
