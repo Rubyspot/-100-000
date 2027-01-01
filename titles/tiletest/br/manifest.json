@@ -1,0 +1,22 @@
+{
+ "label": "tile",
+ "mime": "video/mp4; codecs=\"hvc1.1.6.L153.B0\"",
+ "init": "init.mp4",
+ "segments": [
+  "seg000.m4s",
+  "seg001.m4s",
+  "seg002.m4s",
+  "seg003.m4s",
+  "seg004.m4s"
+ ],
+ "starts": [
+  0.033,
+  2.033,
+  4.033,
+  6.033,
+  8.033
+ ],
+ "duration": 8.0497,
+ "bytes": 24861227,
+ "fps": 60
+}
