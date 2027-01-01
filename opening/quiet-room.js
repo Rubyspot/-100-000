@@ -4,7 +4,7 @@
 // reality. The portal opens on the wall in front of the player.
 import * as THREE from 'three';
 
-const HIGH = 2.6, HALF = 3, WALL = 2.4; // metres: the box, and its front wall from the player
+const HIGH = 2.6, HALF = 3, WALL = 2.9; // metres: the box, and its front wall from the player (2.4 until Ilia, Jan 1 2027: portal half a metre back)
 
 export function createQuietRoom({ parent }) {
   const group = new THREE.Group();

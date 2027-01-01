@@ -4,7 +4,7 @@
 //      furniture while the headset looks for a free wall and the desk.
 //   2. The portal: a spark, a spiral of sparks, and the hole opens behind it,
 //      1.5 metres across and squarely facing the player: on the wall, or
-//      1.3 m in front of them where there is none.
+//      1.8 m in front of them where there is none.
 //   3. As soon as it is open the gull is there: it lands on the rim, looks at
 //      the player, then up to the ceiling.
 //   4. A $100 bill comes through the ceiling and falls: "catch! catch!" It
@@ -45,7 +45,7 @@ const SCAN_LATE = 1.6;       // but this much later if the headset reads rooms a
 const WAVE_SPEED = 3.3;      // m/s, the ripple
 const GATHER_SEC = 0.42;     // the scan's marks run together into the spark
 const CHECK_SEC = 0.3;       // the rays look at the portal's very place this long
-const AIR_DIST = 1.30;       // m from the eyes to a portal in the air: nearer, 1.5 m across would not fit the view
+const AIR_DIST = 1.80;       // m from the eyes to a portal in the air (Ilia, Jan 1 2027: half a metre further back than 1.30)
 const GULL_LANDS = 2.0;      // s after the spark, the gull is on the rim: the hole has just opened
 const GULL_LOOKS_UP = 0.45;  // s after it lands: something is coming
 const BILL_AFTER = 0.80;     // s after it lands: the bill comes through the ceiling
