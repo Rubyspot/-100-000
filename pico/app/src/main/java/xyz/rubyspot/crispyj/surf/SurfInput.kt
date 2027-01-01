@@ -19,8 +19,8 @@ import xyz.rubyspot.crispyj.TAG
  * Riding: hold your arms out like wings and tilt them to lean (right hand lower leans right);
  * leaning your head adds to it; lowering both hands crouches.
  *
- * Positions are in the Stage's space, where the player faces -z, so the board's space is the
- * Stage's (the world turns around the player, not the other way).
+ * Positions are in the Stage's space. The direction the player faced at the start ([yaw0]) is
+ * the board's forward, so pulls and leans are measured along it, whichever way the room faces.
  */
 class SurfInput {
     var paddle = 0f // 0..~1.6
@@ -32,6 +32,14 @@ class SurfInput {
     val head = floatArrayOf(0f, 1.5f, 0f)
     private val headCenter = floatArrayOf(0f, 1.5f, 0f)
     private var centered = false
+
+    /** Head yaw now and at the start (radians, 0 = facing -z, positive turns left). */
+    var headYaw = 0f
+        private set
+    var yaw0 = 0f
+        private set
+    private var fwdX = 0f
+    private var fwdZ = -1f
 
     private val hands = Array(2) { Hand() }
     private var handProvider: HandTrackingProvider? = null
@@ -83,11 +91,20 @@ class SurfInput {
                 head[0] = it.x
                 head[1] = it.y
                 head[2] = it.z
-                if (!centered) {
-                    head.copyInto(headCenter)
-                    centered = true
-                }
             }
+        }
+        runCatching { headProvider?.latestData?.hmdPose?.rotation }.getOrNull()?.let { q ->
+            if (q.w != 0f || q.x != 0f || q.y != 0f || q.z != 0f) {
+                val f = q.rotateVector(Vector3(0f, 0f, -1f))
+                if (abs(f.x) + abs(f.z) > 0.1f) headYaw = atan2(-f.x, -f.z)
+            }
+        }
+        if (!centered) {
+            head.copyInto(headCenter)
+            yaw0 = headYaw
+            fwdX = -kotlin.math.sin(yaw0)
+            fwdZ = -kotlin.math.cos(yaw0)
+            centered = true
         }
         val data = runCatching { handProvider?.latestData }.getOrNull()
         val poses = arrayOf(palm(data?.left), palm(data?.right))
@@ -124,7 +141,9 @@ class SurfInput {
             if (!h.seen) continue
             val below = head[1] - h.pos[1]
             val inWater = ((below - 0.28f) / 0.2f).coerceIn(0f, 1f)
-            val pull = max(0f, h.vel[2] - 0.35f) * inWater
+            // Toward your back, along the way you faced at the start.
+            val back = -(h.vel[0] * fwdX + h.vel[2] * fwdZ)
+            val pull = max(0f, back - 0.35f) * inWater
             power += min(2.2f, pull) * 0.55f
             if (pull > 0.5f && strokeArm[i] <= 0) {
                 stroke = true
@@ -141,7 +160,8 @@ class SurfInput {
         val L = hands[0]
         val R = hands[1]
         if (L.seen && R.seen) {
-            val dx = max(0.15f, abs(R.pos[0] - L.pos[0]))
+            // Across your shoulders: the start's right is (-fwdZ, fwdX).
+            val dx = max(0.15f, abs((R.pos[0] - L.pos[0]) * -fwdZ + (R.pos[2] - L.pos[2]) * fwdX))
             val roll = atan2(L.pos[1] - R.pos[1], dx)
             l += roll / Math.toRadians(32.0).toFloat()
             val avg = (L.pos[1] + R.pos[1]) / 2
@@ -151,7 +171,10 @@ class SurfInput {
             val side = if (L.seen) -1f else 1f
             l += side * ((head[1] - 0.25f - h.pos[1]) / 0.3f).coerceIn(-1f, 1f) * 0.8f
         }
-        if (centered) l += ((head[0] - headCenter[0]) / 0.14f).coerceIn(-1f, 1f) * 0.6f
+        if (centered) {
+            val side = (head[0] - headCenter[0]) * -fwdZ + (head[2] - headCenter[2]) * fwdX
+            l += (side / 0.14f).coerceIn(-1f, 1f) * 0.6f
+        }
         forcedLean?.let { l = it }
         forcedCrouch?.let { c = it }
         l = l.coerceIn(-1.4f, 1.4f)
