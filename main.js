@@ -56,9 +56,14 @@ const COPY_SRC = './video-titles/';
 // the 8K comes as two 4000x4000 60 fps videos, one per eye, played in step
 // (video.js pairUp); ?video=eyes. Left has the sound and names the right folder.
 const EYES_SRC = `${ORIGINAL_SRC}eyes/left/`;
+// The same 8K copies as HLS playlists (video-hls/, segments on the video-8k
+// branch), for Safari's own player on Vision Pro: through it an 8K frame gets
+// into the page's texture at ~48 fps, through Media Source at ~4 (Jan 2 2027).
+const HLS_LIGHT = './video-hls/light.m3u8';
+const HLS_ORIGINAL = './video-hls/original.m3u8';
 const IS_HEADSET = /OculusBrowser|Quest/i.test(navigator.userAgent) || IS_VISION_PRO;
 const VIDEO_SRC = (() => {
-  const named = { original: [ORIGINAL_SRC], light: [LIGHT_SRC], '8k': [ORIGINAL_SRC, LIGHT_SRC], '4k': [COPY_SRC], eyes: [EYES_SRC] };
+  const named = { original: [ORIGINAL_SRC], light: [LIGHT_SRC], '8k': [ORIGINAL_SRC, LIGHT_SRC], '4k': [COPY_SRC], eyes: [EYES_SRC], hls: [HLS_LIGHT], 'hls-original': [HLS_ORIGINAL] };
   const asked = (params.get('video') || '').split(',').map((s) => s.trim()).filter(Boolean);
   if (asked.length) return asked.flatMap((s) => named[s.toLowerCase()] || [s]);
   // Vision Pro: the 4K. Safari there crashed as the 8K ones started (Jan 1
@@ -66,7 +71,7 @@ const VIDEO_SRC = (() => {
   if (IS_VISION_PRO) return [COPY_SRC];
   return IS_HEADSET ? [ORIGINAL_SRC, LIGHT_SRC] : [COPY_SRC];
 })();
-const VIDEO_LAST_RESORT = (IS_HEADSET && !IS_VISION_PRO && !params.get('video')) || (IS_VISION_PRO && params.get('video') === 'eyes') ? [COPY_SRC] : [];
+const VIDEO_LAST_RESORT = (IS_HEADSET && !IS_VISION_PRO && !params.get('video')) || (IS_VISION_PRO && /^(eyes|hls|hls-original)$/.test(params.get('video') || '')) ? [COPY_SRC] : [];
 // The world past the portal: the room scan, 400k splats (Ilia, Nov 16), its
 // floor lifted 7 cm to meet the real one. Ilia, Nov 18: "back to room splat".
 // ?world=stage is his "Home outside" splat of the same day instead: two bamboo
