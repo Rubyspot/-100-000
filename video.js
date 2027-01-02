@@ -899,9 +899,34 @@ export class Video180 {
     this.statsAt = 0;
   }
 
-  async load() {
-    const srcs = [].concat(this.src).filter(Boolean);
-    if (srcs.length === 1 && /\.(mp4|webm|mov)$/i.test(srcs[0])) { this.video.src = srcs[0]; return; }
+  async load(srcs = [].concat(this.src).filter(Boolean)) {
+    // One file or one HLS playlist: the browser's own player plays it, without
+    // Media Source. On Vision Pro that is the only way an 8K frame gets into
+    // the page's texture in time: through Media Source it copies at ~4 fps,
+    // through Safari's own player at ~48 (its test page, Jan 2 2027).
+    if (srcs.length === 1 && /\.(mp4|webm|mov|m3u8)(\?|$)/i.test(srcs[0])) {
+      const video = this.video;
+      this.native = true;
+      this.label = /\.m3u8/i.test(srcs[0]) ? (srcs[0].match(/([^/]+)\.m3u8/)?.[1] || 'HLS') : '';
+      // Safari shows and hands over frames of a video in the page more reliably: keep it there, out of sight.
+      if (!video.isConnected && document.body) {
+        Object.assign(video.style, { position: 'fixed', left: '0', top: '0', width: '2px', height: '2px', opacity: '0.01', pointerEvents: 'none', zIndex: '-1' });
+        document.body.append(video);
+      }
+      video.src = srcs[0];
+      // It won't play (can't be decoded, or won't load): the last resort takes over if there is one.
+      video.addEventListener('error', () => {
+        console.warn('video: the browser\'s own player failed', srcs[0], video.error);
+        if (!this.lastResort.length || this.native !== true) { this.stop(); return; }
+        this.native = false;
+        this.label = '';
+        const wasPlaying = this.playing;
+        video.removeAttribute('src');
+        this.ready = this.load(this.lastResort.slice());
+        if (wasPlaying) this.ready.then(() => { this.prime(); this.video.play().catch(() => {}); });
+      }, { once: true });
+      return;
+    }
     const sources = new Sources(this.video, srcs, {
       keepFrom: this.keepFrom,
       known: this.known,
@@ -979,6 +1004,7 @@ export class Video180 {
 
   // Start loading the video ahead of time (once the page has what it needs to start).
   preload() {
+    if (this.native) { this.video.preload = 'auto'; return; }
     this.ready.then(() => {
       this.sources?.loadAhead();
       // The pair's right eye loads alongside the left.
@@ -1173,7 +1199,7 @@ export class Video180 {
     if (t - this.statsAt > 0.5) {
       this.statsAt = t;
       const passed = this.passed && this.passed.length ? ` (${this.passed.join(', ')})` : '';
-      this.note = this.sources && this.label ? `${this.label}${passed}` : '';
+      this.note = (this.sources || this.native) && this.label ? `${this.label}${passed}` : '';
       // How it is shown (media layer or texture) and at what refresh rate, then how it is loading.
       const hz = this.renderer.xr.getSession()?.frameRate;
       const how = this.playing ? `${this.layer ? 'layer' : 'texture'}${hz ? ` ${Math.round(hz)}Hz` : ''} ` : '';
