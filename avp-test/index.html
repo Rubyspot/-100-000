@@ -19,7 +19,7 @@
 </head>
 <body>
 <h1>Vision Pro video test</h1>
-<p>Press <b>Run the tests</b> and wait (about two minutes). Each step plays a few seconds of the music video in a different way. If the page crashes and reloads, it remembers which step it was on: press <b>Run the tests</b> again and it carries on with the next one. At the end, press <b>Test inside VR</b> three times (each plays 7 seconds of the video around you; look around). Then send a photo or screenshot of this table.</p>
+<p>Press <b>Run the tests</b> and wait (about two minutes). Each step plays a few seconds of the music video in a different way. If the page crashes and reloads, it remembers which step it was on: press <b>Run the tests</b> again and it carries on with the next one. At the end, press <b>Test inside VR</b>: it loads the video here first, then press it again to go into VR (10 seconds of video around you; look around). Do that for each of the three VR rows. Then send a photo or screenshot of this table.</p>
 <button id="go">Run the tests</button><button id="xr" disabled>Test inside VR</button><button id="reset">Start over</button>
 <table id="out"></table>
 <div id="env"></div>
@@ -70,14 +70,18 @@ function makeVideo() {
 }
 const ahead = (v) => { for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= v.currentTime + 0.1 && v.buffered.end(i) > v.currentTime) return v.buffered.end(i) - v.currentTime; return 0; };
 // Opens the video at START and waits until 8 s ahead are loaded (at most 40 s).
+// Waits for a promise, at most ms; then fails with what it was waiting for.
+const within = (p, ms, what) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(`stuck ${what} (${ms / 1000} s)`)), ms))]);
+const once = (v, ev) => new Promise((ok, no) => { v.addEventListener(ev, ok, { once: true }); v.addEventListener('error', () => no(new Error(`the video would not load (error ${v.error?.code})`)), { once: true }); });
+// Opens the video at START and waits until 8 s ahead are loaded (at most 40 s).
 async function open(v, url, note) {
-  v.src = url;
-  await new Promise((ok, no) => { v.addEventListener('loadedmetadata', ok, { once: true }); v.addEventListener('error', () => no(new Error(`the video would not load (${v.error?.code})`)), { once: true }); v.load(); });
-  v.currentTime = START;
-  await new Promise((r) => v.addEventListener('seeked', r, { once: true }));
+  v.src = url; v.load();
+  await within(once(v, 'loadedmetadata'), 20000, 'opening the video');
+  if (Math.abs(v.currentTime - START) > 0.5) { v.currentTime = START; await within(once(v, 'seeked'), 20000, 'jumping to 0:20'); }
   const t = performance.now();
   // Safari's player loads more once it has been told to play: play, pause at once, then wait.
-  await v.play().catch(() => {}); v.pause(); v.currentTime = START;
+  await within(v.play(), 20000, 'starting to play').catch((e) => { if (/stuck/.test(e.message)) throw e; });
+  v.pause();
   while (ahead(v) < 8 && performance.now() - t < 40000) { note?.(`loading ahead ${ahead(v).toFixed(1)} s…`); await new Promise((r) => setTimeout(r, 250)); }
   return { loaded: ahead(v), secs: (performance.now() - t) / 1000 };
 }
@@ -156,7 +160,7 @@ async function runStep(s) {
       v.requestVideoFrameCallback(f);
     }
     w = watch(v);
-    await v.play();
+    await within(v.play(), 15000, 'starting to play');
     await new Promise((r) => setTimeout(r, 8000));
     const n = gpu ? gpu.count : uploads;
     const errs = up?.err || (gl ? gl.getError() : 0);
@@ -179,12 +183,31 @@ $('go').onclick = async () => {
 $('reset').onclick = () => { st = { res: {} }; save(st); draw(); };
 
 // Inside VR: the video on a 180° half sphere around the viewer, each eye its own half, as the site shows it.
+// First press: the video loads here on the page. Second press: into VR with it.
+let pre = null;
 $('xr').onclick = async () => {
   const test = XR_TESTS.find((t) => !st.res[t.id] || st.res[t.id].run) || XR_TESTS[0];
   const id = test.id;
+  if (!pre || pre.id !== id) {
+    const v = makeVideo();
+    pre = { id, v, l: null };
+    $('xr').disabled = true;
+    st.res[id] = { run: false, text: 'loading on the page…' }; draw();
+    try {
+      pre.l = await open(v, SRC[test.src], (t) => { st.res[id].text = t; draw(); });
+      st.res[id] = { pending: true, text: `loaded ${pre.l.loaded.toFixed(0)} s ahead: now press Test inside VR again` };
+    } catch (e) {
+      st.res[id] = { bad: true, text: `error on the page: ${e.message || e}` }; save(st);
+      v.removeAttribute('src'); v.load(); v.remove(); pre = null;
+    }
+    draw(); $('xr').disabled = false;
+    if (pre) { delete st.res[id]; }
+    return;
+  }
   const asked = navigator.xr.requestSession('immersive-vr'); // straight from the press
   st.running = id; st.res[id] = { run: true, text: 'running…' }; save(st); draw();
-  const v = makeVideo();
+  const v = pre.v, l = pre.l;
+  pre = null;
   let session, playing = false, fresh = false, uploads = 0, drawn = 0, w = null;
   try {
     session = await asked;
@@ -239,10 +262,9 @@ $('xr').onclick = async () => {
       });
     };
     session.requestAnimationFrame(onFrame); // grey stripes while it loads
-    const l = await open(v, SRC[test.src]);
     const f = () => { fresh = true; v.requestVideoFrameCallback(f); }; v.requestVideoFrameCallback(f);
     w = watch(v);
-    await v.play();
+    await within(v.play(), 15000, 'starting to play in VR');
     playing = true; started = performance.now();
     await over;
     st.res[id] = { text: `OK · ${v.videoWidth}×${v.videoHeight} · loaded ${l.loaded.toFixed(0)} s ahead · played ${w.played.toFixed(1)} s of 10, ${w.waits} stalls · ${(uploads / 10).toFixed(0)} video frames a second into 3D · ${(drawn / 10).toFixed(0)} frames drawn a second`, bad: uploads / 10 < 50 };
